@@ -34,7 +34,7 @@ Open `http://127.0.0.1:4173`. No npm dependencies or build step. The static app 
 - A playback control from one scheduler event per second to a high-speed target, with measured CPU T-states per second. Nominal CPU frequencies are independently modeled. Full-speed real-time performance is not guaranteed.
 - Live component activity, registers, physical-bus-width data/address representations, plain-language explanations in Bosnian, logic signal snapshots, and trace.
 - All 252 non-prefix opcode bytes decode and execute in a smoke-test context. CB bit/rotate and DD/FD index operations, ED arithmetic, I/O, block transfers/search and block I/O are implemented with focused timing tests. This does not establish exhaustive Z80 conformance.
-- 30 automated core and integration tests cover memory and bus access, timing totals, prefixed instructions, dual scheduling, backpressure, actual guest rasterization, scan-out, reset/replay, input, rotating 3D geometry, assembler and explicit failure on unsupported opcodes.
+- 33 automated core and integration tests cover memory and bus access, timing totals, prefixed instructions, dual scheduling, backpressure, actual guest rasterization, scan-out, reset/replay, input, rotating 3D geometry, assembler and explicit failure on unsupported opcodes.
 - Select either CPU, watch actual VRAM writes and FIFO usage, change simulated graphics clock (resets board), upload your own raw main CPU ROM, and send ASCII bytes to the modeled keyboard interface.
 
 ### Limitations
@@ -61,3 +61,13 @@ Contributions are welcome. Please prefer reproducible tests and clearly distingu
 ### Release 0.4.1
 
 Browser imports and the worker use a release-specific URL to avoid mixing older cached modules with new HTML on static hosting. Increment the query version on all module imports when releasing a new version.
+
+### Release 0.5.0 – Peregrine 3D fighter and real-time target
+
+- Original 12-vertex, 24-edge 3D spacecraft. The main Z80 computes all projected coordinates in RAM using signed fixed-point sin/cos over 32 angles; the GPU Z80 draws each edge. Host JavaScript only reads VRAM. Select Peregrine, press Run and Q to stop.
+- The fastest slider position targets 1 second of virtual time per wall-clock second, not unlimited speed. The displayed percentage measures achieved virtual time; FPS counts completed guest frames in wall-clock time.
+- At the two fastest settings with no breakpoint, a fast T-state path skips presentation events only. It retains the CPU decoder, committed memory/I/O operations and deterministic reference-grid schedule. Live pin/trace signals are sampled with the detailed path; they are not a continuous recording at high speed. Slower settings, breakpoints and manual stepping retain the detailed path.
+- For continuous play, the display can show the last completed guest bitmap (copied on the guest frame ACK); the memory inspector shows live VRAM. This avoids visibly presenting a partially erased frame. Pausing and stepping expose the raw VRAM again.
+- The Peregrine GPU ROM clears the visible bitmap using genuine Z80 PUSH HL instructions, saves/restores its stack, and writes exactly 6144 bytes. The earlier benchmark ROM remains unchanged.
+- Local five-second worker run, 4+10 MHz: about 37% of virtual real time, 9.8 displayed frames/s, about 26.1 frames/s in modeled time. Host speed varies; this is not a hardware measurement or a promise of browser real-time. 33 automated tests pass, including fast/detailed execution equivalence on the fighter and the clear-region/stack test.
+

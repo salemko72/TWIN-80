@@ -76,6 +76,9 @@ export class BoardBus {
     this.state = s;
     return s;
   }
+  // Fast mode omits bus previews and presentation allocations, never committed reads/writes.
+  readFast(address,io){const selected=io?this.decoder.io(address):this.decoder.memory(address);const device=io?this.ports[selected.name]:this.devices[selected.name];return device?.read?.(selected.offset,true)??BYTE;}
+  writeFast(address,data,io){const selected=io?this.decoder.io(address):this.decoder.memory(address);const device=io?this.ports[selected.name]:this.devices[selected.name];if(!io&&device?.write)device.write(selected.offset,data);else if(selected.name==='TERMINAL')this.terminal.write(data);else if(io&&device?.write)device.write(selected.offset,data);}
   sample() { return this.state.data ?? BYTE; } // Explicit open-bus policy for this virtual board.
 }
 
@@ -234,6 +237,24 @@ export class Z80 {
       default: this.fault = `Unsupported opcode 0x${hex(op)} at 0x${hex(this.instructionAddress, 4)}`;
     }
   }
+  stepFast(){
+    if(this.halted||this.fault)return false;
+    if(!this.current){
+      if(!this.queue.length){this.instructionAddress=this.reg.PC;this.instruction='FETCH';this.opcode=null;this.cycle('fetch',4,()=>this.reg.PC,null,null,'opcode fetch');}
+      this.current=this.queue.shift();this.current.addr=this.current.address?this.current.address():null;this.current.val=this.current.value?this.current.value():null;
+    }
+    const c=this.current,p=++c.phase;this.ticks++;
+    if(c.kind==='fetch'){
+      if(p===3){this.opcode=this.bus.readFast(c.addr,false);this.regPCInc();this.reg.R=(this.reg.R&0x80)|((this.reg.R+1)&0x7f);}
+      else if(p===4){if(c.done)c.done(this.opcode);else this.decode(this.opcode);}
+    }else if(p===c.length){
+      if(c.kind==='internal')c.done?.();
+      else if(c.kind==='read'||c.kind==='io-read')c.done?.(this.bus.readFast(c.addr,c.kind==='io-read'));
+      else{this.bus.writeFast(c.addr,c.val,c.kind==='io-write');c.done?.();}
+    }
+    if(p===c.length){this.current=null;if(this.queue.length===0&&!this.fault)this.instructions++;}
+    return true;
+  }
   step() {
     if (this.halted || this.fault) return null;
     if (!this.current) {
@@ -309,6 +330,7 @@ export class Computer {
     if (e) { this.lastEvent = e; this.events.push(e); if (this.events.length > 160) this.events.shift(); }
     return e;
   }
+  tickFast(){return this.cpu.stepFast();}
   stepCycle() { let e; do { e = this.tick(); } while (e && !e.cycleDone); return e; }
   stepInstruction() { let e; do { e = this.tick(); } while (e && !e.instructionDone && !this.cpu.fault); return e; }
   snapshot() {

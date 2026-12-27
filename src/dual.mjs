@@ -1,4 +1,4 @@
-import { AddressDecoder, Computer, RAM } from './core.mjs?v=0.4.1';
+import { AddressDecoder, Computer, RAM } from './core.mjs?v=0.5.0';
 
 // Hardware-realizable two-unidirectional-latch interface: bounded byte FIFO
 // main -> graphics, and a graphics -> main status latch. Status bits: bit0
@@ -55,6 +55,16 @@ export class DualComputer {
   tick(){if(this.fault||this.halted)return null;const active=['main','gpu'].filter(id=>!this[id].cpu.halted);if(!active.length)return null;this.time=Math.min(...active.map(id=>this.next[id]));const emitted=[];
     for(const id of active){if(this.next[id]!==this.time)continue;const event=this[id].tick();this.next[id]+=this.period[id];if(event){const e={id,time:this.time,event};this.trace.push(e);if(this.trace.length>100)this.trace.shift();this.last=e;this.events++;emitted.push(e);}}
     return emitted;
+  }
+  // Same reference grid and tie-break as tick(), without trace allocation.
+  // Use regular tick() for a fresh sampled pin/trace snapshot during playback.
+  tickFast(){
+    if(this.fault||this.halted)return false;
+    const main=this.main.cpu.halted?Infinity:this.next.main,gpu=this.gpu.cpu.halted?Infinity:this.next.gpu;
+    this.time=Math.min(main,gpu);
+    if(main===this.time){this.main.tickFast();this.next.main+=this.period.main;this.events++;}
+    if(gpu===this.time){this.gpu.tickFast();this.next.gpu+=this.period.gpu;this.events++;}
+    return true;
   }
   step(id='main',kind='tick'){if(id==='global')return this.tick();if(!['main','gpu'].includes(id)||this[id].cpu.halted)return null;let events;do{events=this.tick();if(!events)return null;const e=events.find(e=>e.id===id)?.event;if(e&&(kind==='tick'||kind==='cycle'&&e.cycleDone||kind==='instruction'&&e.instructionDone))return e;}while(!this.fault&&!this.halted);return null;}
   snapshot({video=true}={}){return {main:this.main.snapshot(),gpu:this.gpu.snapshot(),bridge:this.bridge.snapshot(),keyboard:{queued:this.keyboard.queue.length,dropped:this.keyboard.dropped},video:video?this.vram.bytes.slice(0,BITMAP_BYTES):null,videoWrites:this.vram.writes,videoChanges:this.vram.changed,clock:{main:20000000/this.period.main,gpu:20000000/this.period.gpu,grid:20000000},time:this.time,events:this.events,halted:this.halted,fault:this.fault,last:this.last,trace:this.trace.slice(-12)};}

@@ -48,7 +48,7 @@ export function makeMainROM(commands=sceneCommands,{parallelWork=false}={}){
   a.label('banner').emit(...message).label('done').emit(...done).label('commands').emit(...tail);return a.finish();
 }
 
-export function makeGraphicsROM({directCommands=null,localWork=false}={}){
+export function makeGraphicsROM({directCommands=null,localWork=false,quickClear=false}={}){
   const a=new Assembler();const X0=0x4000,Y0=0x4001,X1=0x4002,Y1=0x4003,DX=0x4004,DY=0x4005,SX=0x4006,SY=0x4007,ERR=0x4008,COUNT=0x4009;
   if(localWork){if(!directCommands)throw new Error('Local work needs direct command stream');emitWork(a);}
   if(directCommands)a.addr(0x21,'direct_commands').addr(0x22,0x4010);
@@ -57,7 +57,14 @@ export function makeGraphicsROM({directCommands=null,localWork=false}={}){
   a.emit(0x3e,ACK.UNKNOWN,0xd3,0x12,0x76);
   a.label('recv');if(directCommands)a.addr(0x2a,0x4010).emit(0x7e,0x23).addr(0x22,0x4010).emit(0xc9);else a.emit(0xdb,0x11,0xe6,1).rel(0x28,'recv').emit(0xdb,0x10,0xc9);
   // CLEAR writes all 6144 visible bytes (not merely a host canvas reset).
-  a.label('clear').addr(0x21,0x8000).addr(0x01,6144).label('clearloop').emit(0x36,0,0x23,0x0b,0x78,0xb1).rel(0x20,'clearloop').jp('dispatch');
+  a.label('clear');
+  if(quickClear){
+    // Real Z80 optimization: save stack, disable interrupts, use 24 PUSH HL
+    // writes per loop. 128 loops x 48 bytes = exactly 6144 bytes. Restore SP.
+    a.emit(0xf3,0xed,0x73).word(0x4012).addr(0x31,0x9800).addr(0x21,0).emit(0x06,128).label('clearloop');
+    for(let i=0;i<24;i++)a.emit(0xe5);
+    a.rel(0x10,'clearloop').emit(0xed,0x7b).word(0x4012).jp('dispatch');
+  }else a.addr(0x21,0x8000).addr(0x01,6144).label('clearloop').emit(0x36,0,0x23,0x0b,0x78,0xb1).rel(0x20,'clearloop').jp('dispatch');
   a.label('point').call('recv').stA(X0).call('recv').stA(Y0).call('pixel').jp('dispatch');
   a.label('line').call('recv').stA(X0).call('recv').stA(Y0).call('recv').stA(X1).call('recv').stA(Y1);
   // Endpoints with out-of-range y reject the command without touching VRAM.
@@ -155,4 +162,38 @@ export function makeCubeROM(){
   const sine=[0,12,23,30,32,30,23,12,0,-12,-23,-30,-32,-30,-23,-12];a.label('trig');for(let i=0;i<16;i++)a.emit(sine[i]&255,sine[(i+4)%16]&255);
   a.label('edges').emit(0,1,0,2,1,3,2,3,4,5,4,6,5,7,6,7,0,4,1,5,2,6,3,7);
   return a.finish();
+}
+
+// Original TWIN-80 Peregrine: 12 model-space vertices, 24 unique edges.
+// Coordinates are small signed integers; the guest multiplies by Q4 sin/cos
+// and projects to a 256x192 screen. Only geometry and trig constants are ROM.
+export const fighterVertices=Object.freeze([[0,0,6],[-2,0,2],[2,0,2],[-6,-1,-2],[6,-1,-2],[-2,0,-4],[2,0,-4],[0,3,1],[0,3,-3],[0,-3,-1],[-3,3,-4],[3,3,-4]].map(Object.freeze));
+export const fighterEdges=Object.freeze([[0,1],[0,2],[1,3],[2,4],[3,5],[4,6],[5,6],[1,5],[2,6],[0,7],[1,7],[2,7],[7,8],[5,8],[6,8],[0,9],[1,9],[2,9],[5,9],[6,9],[5,10],[8,10],[6,11],[8,11]].map(Object.freeze));
+export const fighterTrig=Object.freeze(Array.from({length:32},(_,i)=>Math.round(16*Math.sin(i*Math.PI/16))));
+export function makeFighterROM(){
+  const a=new Assembler(),ANGLE=0x4000,SIN=0x4001,COS=0x4002,TOKEN=0x4003,VERTICES=0x4010;
+  const msg=[...new TextEncoder().encode('TWIN-80 / PEREGRINE\n32-STEP 3D FIGHTER\nQ: QUIT\n')];
+  a.addr(0x21,'msg').emit(0x06,msg.length).label('print').emit(0x7e,0xd3,0,0x23).rel(0x10,'print');
+  a.emit(0xaf).stA(ANGLE).emit(0x3e,0x5a).stA(TOKEN);
+  a.label('frame').ldA(ANGLE).emit(0x87,0x5f,0x16,0).addr(0x21,'trig').emit(0x19,0x7e).stA(SIN).emit(0x23,0x7e).stA(COS);
+  // Emit guest integer multiplication by a known small signed model coordinate.
+  // The assembler does not compute transformed coordinates or rendered frames.
+  function mul(addr,k){if(k===0){a.emit(0xaf);return;}a.ldA(addr);if(Math.abs(k)>1){a.emit(0x47);for(let i=1;i<Math.abs(k);i++)a.emit(0x80);}if(k<0)a.emit(0xed,0x44);}
+  function sum(addr1,k1,addr2,k2){mul(addr1,k1);a.emit(0x4f);mul(addr2,k2);a.emit(0x81);}
+  for(let i=0;i<fighterVertices.length;i++){
+    const [x,y,z]=fighterVertices[i];
+    sum(COS,x,SIN,z);a.emit(0xcb,0x2f,0xc6,128).stA(VERTICES+2*i);
+    sum(SIN,-x,COS,z);a.emit(0xcb,0x2f,0xcb,0x2f,0xc6,96+8*y).stA(VERTICES+2*i+1);
+  }
+  a.emit(0x3e,CMD.CLEAR).call('send').addr(0x21,'edges').emit(0x06,fighterEdges.length);
+  a.label('edge').emit(0x3e,CMD.LINE).call('send');
+  for(let endpoint=0;endpoint<2;endpoint++)a.emit(0x7e,0x23,0x87,0x5f,0x16,0,0xe5).addr(0x21,VERTICES).emit(0x19,0x7e).call('send').emit(0x23,0x7e).call('send').emit(0xe1);
+  a.rel(0x10,'edge');
+  a.emit(0x3e,CMD.SYNC).call('send').ldA(TOKEN).emit(0xee,1).stA(TOKEN).emit(0x47).call('send').label('wait').emit(0xdb,0x12,0xb8).rel(0x20,'wait');
+  a.emit(0xdb,0x21,0xe6,1).rel(0x28,'advance').emit(0xdb,0x20,0xe6,0xdf,0xfe,81).rel(0x28,'quit');
+  a.label('advance').ldA(ANGLE).emit(0x3c,0xe6,31).stA(ANGLE).jp('frame');
+  a.label('quit').emit(0x3e,CMD.END).call('send').label('done').emit(0xdb,0x12,0xfe,ACK.DONE).rel(0x20,'done').emit(0x76);
+  a.label('send').emit(0xf5).label('space').emit(0xdb,0x11,0xe6,2).rel(0x28,'space').emit(0xf1,0xd3,0x10,0xc9);
+  a.label('msg').emit(...msg).label('trig');for(let i=0;i<32;i++)a.emit(fighterTrig[i]&255,fighterTrig[(i+8)%32]&255);
+  a.label('edges').emit(...fighterEdges.flat());return a.finish();
 }

@@ -1,15 +1,15 @@
-import { hex } from './core.mjs?v=0.4.1';
-import { scanBitmap,VIDEO_WIDTH,VIDEO_HEIGHT } from './dual.mjs?v=0.4.1';
-import { pinStates } from './pins.mjs?v=0.4.1';
-import { assemble } from './assembler.mjs?v=0.4.1';
+import { hex } from './core.mjs?v=0.5.0';
+import { scanBitmap,VIDEO_WIDTH,VIDEO_HEIGHT } from './dual.mjs?v=0.5.0';
+import { pinStates } from './pins.mjs?v=0.5.0';
+import { assemble } from './assembler.mjs?v=0.5.0';
 const $=id=>document.getElementById(id), nf=n=>Math.round(n).toLocaleString('bs-BA');
-const worker=new Worker(new URL('./worker.mjs?v=0.4.1',import.meta.url),{type:'module'});
+const worker=new Worker(new URL('./worker.mjs?v=0.5.0',import.meta.url),{type:'module'});
 const send=(type,args={})=>worker.postMessage({type,...args});
 const speeds=[1,10,100,1000,10000,100000,1000000,12000000];
-const speedLabel=rate=>rate===12000000?'Maksimum (cilj)':`${nf(rate)} koraka/s`;
+const speedLabel=rate=>rate===12000000?'Real-time (cilj)':`${nf(rate)} koraka/s`;
 const binary=(n,bits)=>n==null?Array(bits/4).fill('––––').join(' '):n.toString(2).padStart(bits,'0').match(/.{4}/g).join(' ');
 const element=(tag,content,klass)=>{const node=document.createElement(tag);node.textContent=content;if(klass)node.className=klass;return node;};
-let screen='graphics',lastMode=null,lastChanges=-1,lastVideo=null,loadedName='',currentInspection=null,pilot=false;
+let screen='graphics',lastMode=null,lastChanges=-1,lastVideo=null,loadedName='',currentInspection=null,pilot=false,lastFrame=-1,lastDisplay=null;
 const ctx=$('bitmap').getContext('2d',{alpha:false});
 function updateScreen(view){screen=view;$('video-screen').hidden=view!=='graphics';$('text-screen').hidden=view!=='text';$('show-graphics').setAttribute('aria-pressed',String(view==='graphics'));$('show-text').setAttribute('aria-pressed',String(view==='text'));$('screen-size').textContent=view==='graphics'?'256 × 192 · 1 bpp':'I/O PORT 00';$('monitor-mode').textContent=view==='graphics'?'VRAM SCAN-OUT':'TERMINAL';$('display-note').textContent=view==='graphics'?'Monitor prikazuje sadržaj VRAM-a. Svaki oslikani piksel je rezultat instrukcija CPU 2.':'Tekst sa I/O porta 00 koji šalje stvarni Z80 guest program.';}
 $('show-graphics').onclick=()=>updateScreen('graphics');$('show-text').onclick=()=>updateScreen('text');
@@ -41,14 +41,14 @@ const renderMemory=(cells,bytes,address,base)=>cells.forEach((cell,i)=>{cell.tex
 function render(s){
   const d=s.dual,dual=!!d,gpu=dual&&s.selected==='gpu',b=s.bus,event=s.event;
   if(lastMode!==s.mode){lastMode=s.mode;updateScreen(dual?'graphics':'text');lastChanges=-1;lastVideo=null;}
-  $('profile').value=s.mode;$('show-graphics').disabled=!dual;$('global-step').hidden=!dual;$('program-row').hidden=!dual;$('program').value=s.program;const isPilot=dual&&s.program==='pilot'&&!s.custom,isCube=dual&&s.program==='cube'&&!s.custom;pilot=isPilot||isCube;$('pilot-controls').hidden=!isPilot;$('cube-controls').hidden=!isCube;document.querySelectorAll('[data-key]').forEach(b=>b.disabled=s.stopped);
+  $('profile').value=s.mode;$('show-graphics').disabled=!dual;$('global-step').hidden=!dual;$('program-row').hidden=!dual;$('program').value=s.program;const isPilot=dual&&s.program==='pilot'&&!s.custom,isCube=dual&&s.program==='cube'&&!s.custom,isFighter=dual&&s.program==='fighter'&&!s.custom;pilot=isPilot||isCube||isFighter;$('fighter-controls').hidden=!isFighter;$('pilot-controls').hidden=!isPilot;$('cube-controls').hidden=!isCube;document.querySelectorAll('[data-key]').forEach(b=>b.disabled=s.stopped);
   $('dual-overview').hidden=!dual;$('clock-row').hidden=!dual;$('video-details').hidden=!dual;$('keyboard-input').disabled=!dual;
   $('status').textContent=s.fault?'GREŠKA':s.stopped?'HALT':s.breakHit!==null?'BREAK':s.running?'RADI':'PAUZA';$('status').dataset.state=s.fault?'fault':s.stopped||s.breakHit!==null?'halt':s.running?'running':'pause';
   $('run').disabled=s.running||s.stopped;$('pause').disabled=!s.running;
   document.querySelectorAll('[data-step]').forEach(button=>button.disabled=s.stopped||(button.dataset.step!=='global'&&s.halted));
   $('terminal').textContent=dual?d.main.text:s.text;$('cursor').hidden=s.stopped;
   $('ticks').textContent=nf(s.ticks);$('instructions').textContent=nf(s.instructions);$('opcode').textContent=s.opcode==null?'—':hex(s.opcode);$('instruction').textContent=s.instruction;$('instruction-address').textContent=hex(s.instructionAddress,4)+'h';
-  $('measured').textContent=`Izvršeno: ${nf(s.measured)} CPU T/s · brzina prikaza ne mijenja redoslijed takta`;$('speed-value').textContent=speedLabel(s.rate);
+  $('measured').textContent='Izvrseno: '+nf(s.measured)+' CPU T/s · virtualno vrijeme: '+(100*s.realRatio).toFixed(0)+'% realnog · '+(s.fast?'brzi uzorkovani trag':'detaljni rezim');$('speed-value').textContent=speedLabel(s.rate);$('speed').value=String(speeds.indexOf(s.rate));$('frame-rate').hidden=!(isPilot||isCube||isFighter);$('frame-rate').textContent='Gotovi kadrovi: '+nf(s.frames)+' · '+s.fps.toFixed(1)+' fps (stvarno vrijeme)';
   $('cpu-chip-name').textContent=gpu?'CPU 2':'CPU 1';$('cpu-chip-label').textContent=gpu?'U2 · Z80 · '+d.clock.gpu/1e6+' MHz':'U1 · Z80 · 4 MHz';$('ram-chip-range').textContent=gpu?'2 KiB · 4000–47FF':'4 KiB · 4000–4FFF';$('ram-size').textContent=gpu?'32 / 2048 B':'32 / 4096 B';
   $('chip-BRIDGE').hidden=!dual;$('chip-VRAM').hidden=!gpu;$('chip-KEYBOARD').hidden=!dual||gpu;$('chip-TERMINAL').hidden=gpu;
   const target=b.target?.startsWith('BRIDGE')?'BRIDGE':b.target?.startsWith('KEY')?'KEYBOARD':b.target;
@@ -72,7 +72,7 @@ function render(s){
   if(dual){
     $('select-main').setAttribute('aria-pressed',String(!gpu));$('select-gpu').setAttribute('aria-pressed',String(gpu));$('main-state').textContent=stateName(d.main,s.running);$('gpu-state').textContent=stateName(d.gpu,s.running);$('main-ticks').textContent=nf(d.main.ticks)+' T';$('gpu-ticks').textContent=nf(d.gpu.ticks)+' T';$('gpu-clock').value=String(s.gpuPeriod);$('virtual-time').textContent=`${(d.time/20).toLocaleString('bs-BA',{maximumFractionDigits:2})} µs`;
     const q=d.bridge;$('fifo-fill').textContent=`${q.queue.length} / ${q.capacity}`;$('fifo-meter').style.setProperty('--fill',`${100*q.queue.length/q.capacity}%`);$('bridge-ack').textContent=`ACK ${hex(q.ack)}h`;$('bridge-detail').textContent=`FIFO: ${q.sent} poslano · ${q.received} primljeno · ${q.overflows} overflow · ${q.underflows} underflow`; $('video-writes').textContent=`${nf(d.videoWrites)} upisa`;renderMemory(videoMemory,d.video,gpu?b.address:null,0x8000);
-    if(d.videoChanges!==lastChanges||!lastVideo||d.videoChanges===0&&d.time===0){const data=scanBitmap(d.video);ctx.putImageData(new ImageData(data,VIDEO_WIDTH,VIDEO_HEIGHT),0,0);lastChanges=d.videoChanges;lastVideo=d.video;}
+    const stable=!!s.frameVideo;const display=stable?s.frameVideo:d.video;if(stable!==lastDisplay||(stable?s.frames!==lastFrame:d.videoChanges!==lastChanges)||!lastVideo||(d.videoChanges===0&&d.time===0)){const data=scanBitmap(display);ctx.putImageData(new ImageData(data,VIDEO_WIDTH,VIDEO_HEIGHT),0,0);lastChanges=d.videoChanges;lastFrame=s.frames;lastDisplay=stable;lastVideo=display;}
     $('keyboard-status').textContent=`Tastatura: ${d.keyboard.queued} znakova čeka · ${d.keyboard.dropped} odbačeno. Guest program čita portove 20h/21h.`;
   }
 }
