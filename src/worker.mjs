@@ -1,7 +1,7 @@
-import { Computer } from './core.mjs';
-import { makeDemoROM } from './demo.mjs';
-import { DualComputer } from './dual.mjs';
-import { makeMainROM, makeGraphicsROM, makePilotROM, makeCubeROM } from './firmware.mjs';
+import { Computer } from './core.mjs?v=0.4.1';
+import { makeDemoROM } from './demo.mjs?v=0.4.1';
+import { DualComputer } from './dual.mjs?v=0.4.1';
+import { makeMainROM, makeGraphicsROM, makePilotROM, makeCubeROM } from './firmware.mjs?v=0.4.1';
 let mode='dual', selected='main', customROM=null, gpuPeriod=2,program='wireframe',breakpoint=null,breakHit=null,inspect={kind:'RAM',offset:0};
 let computer=new DualComputer(makeMainROM(),makeGraphicsROM());
 let running=false,rate=1000000,credit=0,last=performance.now(),measured=0,measureAt=last,measureTicks=0;

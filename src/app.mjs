@@ -1,9 +1,9 @@
-import { hex } from './core.mjs';
-import { scanBitmap,VIDEO_WIDTH,VIDEO_HEIGHT } from './dual.mjs';
-import { pinStates } from './pins.mjs';
-import { assemble } from './assembler.mjs';
+import { hex } from './core.mjs?v=0.4.1';
+import { scanBitmap,VIDEO_WIDTH,VIDEO_HEIGHT } from './dual.mjs?v=0.4.1';
+import { pinStates } from './pins.mjs?v=0.4.1';
+import { assemble } from './assembler.mjs?v=0.4.1';
 const $=id=>document.getElementById(id), nf=n=>Math.round(n).toLocaleString('bs-BA');
-const worker=new Worker(new URL('./worker.mjs',import.meta.url),{type:'module'});
+const worker=new Worker(new URL('./worker.mjs?v=0.4.1',import.meta.url),{type:'module'});
 const send=(type,args={})=>worker.postMessage({type,...args});
 const speeds=[1,10,100,1000,10000,100000,1000000,12000000];
 const speedLabel=rate=>rate===12000000?'Maksimum (cilj)':`${nf(rate)} koraka/s`;

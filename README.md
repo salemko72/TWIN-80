@@ -57,3 +57,7 @@ MIT. Third-party components retain their own licenses; every included dependency
 ## Contributing
 
 Contributions are welcome. Please prefer reproducible tests and clearly distinguish simulation accuracy from hardware assumptions.
+
+### Release 0.4.1
+
+Browser imports and the worker use a release-specific URL to avoid mixing older cached modules with new HTML on static hosting. Increment the query version on all module imports when releasing a new version.

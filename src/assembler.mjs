@@ -1,5 +1,5 @@
 // Small educational source assembler; intentionally not a full macro assembler.
-import { Assembler } from './firmware.mjs';
+import { Assembler } from './firmware.mjs?v=0.4.1';
 const registers=['B','C','D','E','H','L','(HL)','A'];
 const pairs=['BC','DE','HL','SP'];
 const conditions=['NZ','Z','NC','C','PO','PE','P','M'];

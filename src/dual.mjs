@@ -1,4 +1,4 @@
-import { AddressDecoder, Computer, RAM } from './core.mjs';
+import { AddressDecoder, Computer, RAM } from './core.mjs?v=0.4.1';
 
 // Hardware-realizable two-unidirectional-latch interface: bounded byte FIFO
 // main -> graphics, and a graphics -> main status latch. Status bits: bit0

@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>TWIN-80 — virtualni laboratorij</title>
-  <link rel="stylesheet" href="./src/style.css">
+  <link rel="stylesheet" href="./src/style.css?v=0.4.1">
 </head>
 <body>
-  <header><div class="brand"><span class="mark">80</span><div><h1>TWIN-80</h1><p>Virtualni 8-bitni laboratorij</p></div></div><div class="header-right"><span class="tag">PHASE I-C · 0.4</span><span id="status" class="status">INICIJALIZACIJA</span></div></header>
+  <header><div class="brand"><span class="mark">80</span><div><h1>TWIN-80</h1><p>Virtualni 8-bitni laboratorij</p></div></div><div class="header-right"><span class="tag">PHASE I-C · 0.4.1</span><span id="status" class="status">INICIJALIZACIJA</span></div></header>
   <main>
     <section class="panel monitor-panel">
       <div class="heading"><h2>Monitor</h2><select id="profile" aria-label="Konfiguracija"><option value="dual">2 × Z80 · grafika</option><option value="single">1 × Z80 · dijagnostika</option></select></div>
@@ -49,6 +49,6 @@ HALT</textarea><div class="controls"><button id="assemble-single">Prevedi · CPU
     </section>
   </main>
   <footer>TWIN-80 · MIT · Phase I-C — dva funkcionalna Z80 modela; logički T-state snimci, ne električna simulacija. <a href="https://github.com/salemko72/TWIN-80" target="_blank" rel="noopener">Izvorni kod i benchmark</a></footer>
-  <script type="module" src="./src/app.mjs"></script>
+  <script type="module" src="./src/app.mjs?v=0.4.1"></script>
 </body>
 </html>
