@@ -1,4 +1,4 @@
-# TWIN-80 reference virtual board 0.3
+# TWIN-80 reference virtual board 0.4
 
 This revision is a functional digital design proposal, not a tested electrical schematic. Both CPUs execute actual guest code. No graphics drawing is implemented in the host; host scan-out converts bytes to pixels.
 
@@ -51,6 +51,8 @@ Virtual grid 20 MHz, period 5 grid units for main (4 MHz), 2 for graphics (10 MH
 Default command stream: 104 bytes, all transferred, FIFO peak 16, no overflow/underflow; 7,702 VRAM writes. Both CPUs halted without a fault at 100.3375 ms modeled time with the 0.3 firmware and 4/10 MHz clocks. See [BENCHMARK.md](BENCHMARK.md) for equivalent single/dual runs. This is not a real hardware measurement.
 
 Pilot Lab sends CLEAR and four LINE commands per frame; SYNC uses alternating tokens 5Ah/5Bh to wait for the current frame. The interactive main CPU reads guest ASCII input through ports 20/21, changes x/y/direction in its actual RAM, then computes line endpoints. Q sends END and waits for ACK A5h. The keyboard decoder is byte-based, not a physical keyboard matrix. A custom dual ROM that never sends END may leave the graphics CPU polling indefinitely; pause/reset or write a proper END command.
+
+The rotating cube program has eight vertices ±32, rotates around Y using a 16-entry integer sine/cosine table scaled to 32, computes x′ and z′ with signed guest byte operations, then projects orthographically to (128+x′, 96+y+z′/4). Vertices are stored as eight x/y pairs at 4010h–401Fh in CPU 1 RAM. CPU 1 emits twelve edge commands; CPU 2 draws the lines and acknowledges each frame. This is a simple fixed-point 3D demonstration, not a full perspective renderer. No host-side rotation or line geometry is generated at run time.
 
 ## DIP pinout and digital fidelity
 

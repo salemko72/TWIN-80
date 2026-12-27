@@ -41,7 +41,7 @@ const renderMemory=(cells,bytes,address,base)=>cells.forEach((cell,i)=>{cell.tex
 function render(s){
   const d=s.dual,dual=!!d,gpu=dual&&s.selected==='gpu',b=s.bus,event=s.event;
   if(lastMode!==s.mode){lastMode=s.mode;updateScreen(dual?'graphics':'text');lastChanges=-1;lastVideo=null;}
-  $('profile').value=s.mode;$('show-graphics').disabled=!dual;$('global-step').hidden=!dual;$('program-row').hidden=!dual;$('program').value=s.program;pilot=dual&&s.program==='pilot'&&!s.custom;$('pilot-controls').hidden=!pilot;document.querySelectorAll('[data-key]').forEach(b=>b.disabled=s.stopped);
+  $('profile').value=s.mode;$('show-graphics').disabled=!dual;$('global-step').hidden=!dual;$('program-row').hidden=!dual;$('program').value=s.program;const isPilot=dual&&s.program==='pilot'&&!s.custom,isCube=dual&&s.program==='cube'&&!s.custom;pilot=isPilot||isCube;$('pilot-controls').hidden=!isPilot;$('cube-controls').hidden=!isCube;document.querySelectorAll('[data-key]').forEach(b=>b.disabled=s.stopped);
   $('dual-overview').hidden=!dual;$('clock-row').hidden=!dual;$('video-details').hidden=!dual;$('keyboard-input').disabled=!dual;
   $('status').textContent=s.fault?'GREŠKA':s.stopped?'HALT':s.breakHit!==null?'BREAK':s.running?'RADI':'PAUZA';$('status').dataset.state=s.fault?'fault':s.stopped||s.breakHit!==null?'halt':s.running?'running':'pause';
   $('run').disabled=s.running||s.stopped;$('pause').disabled=!s.running;

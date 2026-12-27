@@ -30,20 +30,27 @@ export const sceneCommands=Object.freeze([
 ]);
 // Optional program emits the same command stream to a configurable midpoint
 // and then waits for real acknowledgement from the graphics CPU.
-export function makeMainROM(commands=sceneCommands){
+// Independent main CPU workload used by the benchmark: populate 1 KiB RAM
+// with a deterministic modular sequence. Both baseline and dual execute this
+// exact guest routine, not a host-side delay or artificial idle cycle count.
+function emitWork(a){a.addr(0x21,0x4100).addr(0x01,1024).emit(0x16,0).label('workloop').emit(0x7a,0xc6,17,0x57,0x77,0x23,0x0b,0x78,0xb1).rel(0x20,'workloop');}
+export function makeMainROM(commands=sceneCommands,{parallelWork=false}={}){
   if(commands.length>255||commands.at(-1)!==CMD.END)throw new RangeError('Expected <=255 bytes ending with END');
   const a=new Assembler();const message=[...new TextEncoder().encode('TWIN-80\nCPU 1: BOOT\nGPU COMMAND STREAM\n')];
   const done=[...new TextEncoder().encode('CPU 2: COMPLETE\n')];
   a.addr(0x21,'banner').emit(0x06,message.length).label('print').emit(0x7e,0xd3,0,0x23).rel(0x10,'print');
-  a.addr(0x21,'commands').emit(0x06,commands.length).label('sendloop').emit(0x7e).call('send').emit(0x23).rel(0x10,'sendloop');
+  if(parallelWork){if(commands[0]!==CMD.CLEAR)throw new Error('Parallel benchmark requires CLEAR first');a.emit(0x3e,CMD.CLEAR).call('send');emitWork(a);}
+  const tail=parallelWork?commands.slice(1):commands;
+  a.addr(0x21,'commands').emit(0x06,tail.length).label('sendloop').emit(0x7e).call('send').emit(0x23).rel(0x10,'sendloop');
   a.label('waitack').emit(0xdb,0x12,0xfe,ACK.DONE).rel(0x20,'waitack');
   a.addr(0x21,'done').emit(0x06,done.length).label('printdone').emit(0x7e,0xd3,0,0x23).rel(0x10,'printdone').emit(0x76);
   a.label('send').emit(0xf5).label('waitspace').emit(0xdb,0x11,0xe6,2).rel(0x28,'waitspace').emit(0xf1,0xd3,0x10,0xc9);
-  a.label('banner').emit(...message).label('done').emit(...done).label('commands').emit(...commands);return a.finish();
+  a.label('banner').emit(...message).label('done').emit(...done).label('commands').emit(...tail);return a.finish();
 }
 
-export function makeGraphicsROM({directCommands=null}={}){
+export function makeGraphicsROM({directCommands=null,localWork=false}={}){
   const a=new Assembler();const X0=0x4000,Y0=0x4001,X1=0x4002,Y1=0x4003,DX=0x4004,DY=0x4005,SX=0x4006,SY=0x4007,ERR=0x4008,COUNT=0x4009;
+  if(localWork){if(!directCommands)throw new Error('Local work needs direct command stream');emitWork(a);}
   if(directCommands)a.addr(0x21,'direct_commands').addr(0x22,0x4010);
   // Main dispatcher: receive one opcode, then the command's argument bytes.
   a.label('dispatch').call('recv').emit(0xfe,CMD.CLEAR).jp('clear',0xca).emit(0xfe,CMD.PIXEL).jp('point',0xca).emit(0xfe,CMD.LINE).jp('line',0xca).emit(0xfe,CMD.SYNC).jp('sync',0xca).emit(0xfe,CMD.END).jp('end',0xca);
@@ -111,5 +118,41 @@ export function makePilotROM(){
   a.label('msg').emit(...msg);
   const shape=[[0,-14,-13,12],[-13,12,0,6],[0,6,13,12],[13,12,0,-14]];
   a.label('shape');for(let orientation=0;orientation<4;orientation++)for(const edge of shape){const rot=(x,y)=>orientation===0?[x,y]:orientation===1?[-y,x]:orientation===2?[-x,-y]:[y,-x];a.emit(...[...rot(edge[0],edge[1]),...rot(edge[2],edge[3])].map(n=>n&255));}
+  return a.finish();
+}
+
+// Rotating 3D cube: the eight vertices have coordinates ±32. CPU 1 uses a
+// 16-step sine/cosine lookup table and signed byte arithmetic to rotate around
+// Y and orthographically project x' and y + z'/4. It then emits 12 edge
+// commands. CPU 2 computes all visible line pixels in its independent VRAM.
+// The table is a tiny mathematical lookup constant, not precomputed frames.
+export function makeCubeROM(){
+  const a=new Assembler(),ANGLE=0x4000,SIN=0x4001,COS=0x4002,TOKEN=0x4003,VERTICES=0x4010;
+  const msg=[...new TextEncoder().encode('TWIN-80 / 3D CUBE\n16-STEP FIXED POINT ROTATION\nQ: QUIT\n')];
+  a.addr(0x21,'msg').emit(0x06,msg.length).label('print').emit(0x7e,0xd3,0,0x23).rel(0x10,'print');
+  a.emit(0xaf).stA(ANGLE).emit(0x3e,0x5a).stA(TOKEN);
+  a.label('frame').ldA(ANGLE).emit(0x87,0x5f,0x16,0).addr(0x21,'trig').emit(0x19,0x7e).stA(SIN).emit(0x23,0x7e).stA(COS);
+  a.addr(0x21,VERTICES).emit(0x06,8,0x16,0);
+  a.label('vertex');
+  // x' = signX*32cos(theta) + signZ*32sin(theta).
+  a.ldA(COS).emit(0xcb,0x42).rel(0x20,'xp').emit(0xed,0x44).label('xp').emit(0x5f);
+  a.ldA(SIN).emit(0xcb,0x4a).rel(0x20,'zp').emit(0xed,0x44).label('zp').emit(0x83,0xc6,128,0x77,0x23);
+  // z' = -signX*32sin(theta) + signZ*32cos(theta), then signed /4.
+  a.ldA(SIN).emit(0xcb,0x42).rel(0x28,'zsin').emit(0xed,0x44).label('zsin').emit(0x5f);
+  a.ldA(COS).emit(0xcb,0x4a).rel(0x20,'zcos').emit(0xed,0x44).label('zcos').emit(0x83,0xcb,0x2f,0xcb,0x2f,0x5f);
+  a.emit(0x3e,96,0xcb,0x52).rel(0x20,'yplus').emit(0xd6,32).rel(0x18,'yst').label('yplus').emit(0xc6,32).label('yst').emit(0x83,0x77,0x23,0x14).rel(0x10,'vertex');
+  a.emit(0x3e,CMD.CLEAR).call('send').addr(0x21,'edges').emit(0x06,12);
+  a.label('edge').emit(0x3e,CMD.LINE).call('send');
+  for(let endpoint=0;endpoint<2;endpoint++)a.emit(0x7e,0x23,0x87,0x5f,0x16,0,0xe5).addr(0x21,VERTICES).emit(0x19,0x7e).call('send').emit(0x23,0x7e).call('send').emit(0xe1);
+  a.rel(0x10,'edge');
+  a.emit(0x3e,CMD.SYNC).call('send').ldA(TOKEN).emit(0xee,1).stA(TOKEN).emit(0x47).call('send').label('wait').emit(0xdb,0x12,0xb8).rel(0x20,'wait');
+  // Keyboard poll at frame boundary; Q ends the program cleanly.
+  a.emit(0xdb,0x21,0xe6,1).rel(0x28,'advance').emit(0xdb,0x20,0xe6,0xdf,0xfe,81).rel(0x28,'quit');
+  a.label('advance').ldA(ANGLE).emit(0x3c,0xe6,15).stA(ANGLE).jp('frame');
+  a.label('quit').emit(0x3e,CMD.END).call('send').label('done').emit(0xdb,0x12,0xfe,ACK.DONE).rel(0x20,'done').emit(0x76);
+  a.label('send').emit(0xf5).label('space').emit(0xdb,0x11,0xe6,2).rel(0x28,'space').emit(0xf1,0xd3,0x10,0xc9);
+  a.label('msg').emit(...msg);
+  const sine=[0,12,23,30,32,30,23,12,0,-12,-23,-30,-32,-30,-23,-12];a.label('trig');for(let i=0;i<16;i++)a.emit(sine[i]&255,sine[(i+4)%16]&255);
+  a.label('edges').emit(0,1,0,2,1,3,2,3,4,5,4,6,5,7,6,7,0,4,1,5,2,6,3,7);
   return a.finish();
 }
