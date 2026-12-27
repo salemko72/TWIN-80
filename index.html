@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>TWIN-80 — virtualni laboratorij</title>
-  <link rel="stylesheet" href="./src/style.css?v=0.5.0">
+  <link rel="stylesheet" href="./src/style.css?v=0.6.0">
 </head>
 <body>
-  <header><div class="brand"><span class="mark">80</span><div><h1>TWIN-80</h1><p>Virtualni 8-bitni laboratorij</p></div></div><div class="header-right"><span class="tag">PHASE I-C · 0.5.0</span><span id="status" class="status">INICIJALIZACIJA</span></div></header>
+  <header><div class="brand"><span class="mark">80</span><div><h1>TWIN-80</h1><p>Virtualni 8-bitni laboratorij</p></div></div><div class="header-right"><span class="tag">PHASE I-C · 0.6.0</span><span id="status" class="status">INICIJALIZACIJA</span></div></header>
   <main>
     <section class="panel monitor-panel">
       <div class="heading"><h2>Monitor</h2><select id="profile" aria-label="Konfiguracija"><option value="dual">2 × Z80 · grafika</option><option value="single">1 × Z80 · dijagnostika</option></select></div>
@@ -15,7 +15,7 @@
       <div class="monitor"><div id="video-screen" class="video-screen"><canvas id="bitmap" width="256" height="192" aria-label="Bitmap iz video memorije"></canvas></div><div class="crt" id="text-screen" hidden><pre id="terminal" aria-label="Izlaz terminala"></pre><span class="cursor" id="cursor">▉</span></div><div class="bezel"><span><i class="led"></i> TWIN-80 DISPLAY</span><span id="monitor-mode">VRAM SCAN-OUT</span></div></div>
       <p id="display-note" class="subtext">Monitor prikazuje samo sadržaj VRAM-a. Svaki oslikani piksel rezultat je instrukcija CPU 2.</p>
       <div id="pilot-controls" hidden class="pilot-controls"><span>Kontrole letjelice (W A S D / R / Q)</span><div><button data-key="w" aria-label="Gore">↑</button><button data-key="a" aria-label="Lijevo">←</button><button data-key="s" aria-label="Dolje">↓</button><button data-key="d" aria-label="Desno">→</button><button data-key="r">Rotiraj</button><button data-key="q">Izlaz</button></div></div>
-      <div id="fighter-controls" hidden class="pilot-controls"><span>12 vrhova · 24 brida · 32 ugla · projekcija na CPU 1</span><div><button data-key="q">Izlaz (Q)</button></div></div>
+      <div id="fighter-controls" hidden class="pilot-controls"><span id="fighter-view">Skrivene linije uklonjene · 9 vrhova · 13 ploha</span><div><button id="fighter-toggle" data-key="v" aria-pressed="false">Prikaži sve (V)</button><button data-key="q">Izlaz (Q)</button></div></div>
       <div id="cube-controls" hidden class="pilot-controls"><span>CPU 1 rotira i projicira 8 vrhova, CPU 2 iscrtava 12 bridova.</span><div><button data-key="q">Izlaz (Q)</button></div></div>
       <div class="controls"><button class="primary" id="run">▶ Pokreni</button><button id="pause">Ⅱ Pauza</button><button id="reset">↺ Reset</button></div>
       <div class="speed"><div><label for="speed">Brzina simulacije</label><output id="speed-value">Real-time (cilj)</output></div><input id="speed" type="range" min="0" max="7" step="1" value="7"><div class="range-labels"><span>1 korak/s</span><span>Real-time (cilj)</span></div><p id="frame-rate" class="muted" hidden></p><p id="measured" class="muted">Izvršeno: 0 T/s</p></div>
@@ -50,6 +50,6 @@ HALT</textarea><div class="controls"><button id="assemble-single">Prevedi · CPU
     </section>
   </main>
   <footer>TWIN-80 · MIT · Phase I-C — dva funkcionalna Z80 modela; logički T-state snimci, ne električna simulacija. <a href="https://github.com/salemko72/TWIN-80" target="_blank" rel="noopener">Izvorni kod i benchmark</a></footer>
-  <script type="module" src="./src/app.mjs?v=0.5.0"></script>
+  <script type="module" src="./src/app.mjs?v=0.6.0"></script>
 </body>
 </html>

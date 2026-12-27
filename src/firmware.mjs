@@ -164,20 +164,38 @@ export function makeCubeROM(){
   return a.finish();
 }
 
-// Original TWIN-80 Peregrine: 12 model-space vertices, 24 unique edges.
-// Coordinates are small signed integers; the guest multiplies by Q4 sin/cos
-// and projects to a 256x192 screen. Only geometry and trig constants are ROM.
-export const fighterVertices=Object.freeze([[0,0,6],[-2,0,2],[2,0,2],[-6,-1,-2],[6,-1,-2],[-2,0,-4],[2,0,-4],[0,3,1],[0,3,-3],[0,-3,-1],[-3,3,-4],[3,3,-4]].map(Object.freeze));
-export const fighterEdges=Object.freeze([[0,1],[0,2],[1,3],[2,4],[3,5],[4,6],[5,6],[1,5],[2,6],[0,7],[1,7],[2,7],[7,8],[5,8],[6,8],[0,9],[1,9],[2,9],[5,9],[6,9],[5,10],[8,10],[6,11],[8,11]].map(Object.freeze));
-export const fighterTrig=Object.freeze(Array.from({length:32},(_,i)=>Math.round(16*Math.sin(i*Math.PI/16))));
-export function makeFighterROM(){
-  const a=new Assembler(),ANGLE=0x4000,SIN=0x4001,COS=0x4002,TOKEN=0x4003,VERTICES=0x4010;
-  const msg=[...new TextEncoder().encode('TWIN-80 / PEREGRINE\n32-STEP 3D FIGHTER\nQ: QUIT\n')];
+// Original Peregrine, closed convex hull of the previous 12 model points.
+// Nine hull vertices, thirteen planar faces and twenty true physical edges.
+// Internal/non-surface points and coplanar diagonals are not display edges.
+export const fighterVertices=Object.freeze([[0,0,6],[-6,-1,-2],[6,-1,-2],[-2,0,-4],[2,0,-4],[0,3,1],[0,-3,-1],[-3,3,-4],[3,3,-4]].map(Object.freeze));
+export const fighterFaces=Object.freeze([
+  [[-29,30,18],[0,1,5]], [[-17,-42,18],[0,1,6]],
+  [[29,30,18],[0,2,5]], [[17,-42,18],[0,2,6]],
+  [[-3,-16,-14],[1,3,6]], [[-6,-2,-13],[1,3,7]],
+  [[-20,21,12],[1,5,7]], [[3,-16,-14],[2,4,6]],
+  [[6,-2,-13],[2,4,8]], [[20,21,12],[2,5,8]],
+  [[0,-1,-1],[3,4,6]], [[0,0,-1],[3,4,7,8]], [[0,1,0],[5,7,8]]
+].map(([normal,vertices])=>Object.freeze({normal:Object.freeze(normal),vertices:Object.freeze(vertices)})));
+// Static topology only (no angle-dependent masks or precomputed frames).
+const hullEdges=[];
+for(let i=0;i<fighterVertices.length;i++)for(let j=i+1;j<fighterVertices.length;j++){
+  const faces=fighterFaces.flatMap((f,n)=>f.vertices.includes(i)&&f.vertices.includes(j)?[n]:[]);
+  if(faces.length===2)hullEdges.push(Object.freeze({vertices:Object.freeze([i,j]),faces:Object.freeze(faces)}));
+}
+export const fighterEdgeFaces=Object.freeze(hullEdges);
+export const fighterEdges=Object.freeze(hullEdges.map(e=>e.vertices));
+export const FIGHTER_ANGLES=64;
+export const fighterTrig=Object.freeze(Array.from({length:FIGHTER_ANGLES},(_,i)=>Math.round(16*Math.sin(i*2*Math.PI/FIGHTER_ANGLES))));
+export const FIGHTER_RAM=Object.freeze({angle:0x4000,mode:0x4004,edges:0x4005,vertices:0x4010,faces:0x4030});
+export function makeFighterROM({wireframe=false}={}){
+  const a=new Assembler(),ANGLE=FIGHTER_RAM.angle,SIN=0x4001,COS=0x4002,TOKEN=0x4003,MODE=FIGHTER_RAM.mode,EDGES=FIGHTER_RAM.edges,TRIG_SQUARED=0x4006,VERTICES=FIGHTER_RAM.vertices,FACES=FIGHTER_RAM.faces;
+  const msg=[...new TextEncoder().encode('TWIN-80 / PEREGRINE\n64-STEP HIDDEN-LINE 3D\nV: TOGGLE VIEW   Q: QUIT\n')];
   a.addr(0x21,'msg').emit(0x06,msg.length).label('print').emit(0x7e,0xd3,0,0x23).rel(0x10,'print');
-  a.emit(0xaf).stA(ANGLE).emit(0x3e,0x5a).stA(TOKEN);
-  a.label('frame').ldA(ANGLE).emit(0x87,0x5f,0x16,0).addr(0x21,'trig').emit(0x19,0x7e).stA(SIN).emit(0x23,0x7e).stA(COS);
-  // Emit guest integer multiplication by a known small signed model coordinate.
-  // The assembler does not compute transformed coordinates or rendered frames.
+  a.emit(0xaf).stA(ANGLE).emit(0x3e,wireframe?1:0).stA(MODE).emit(0x3e,0x5a).stA(TOKEN);
+  // Table: signed Q4 sine, cosine, and their squared length as a mathematical
+  // constant. The latter corrects for imperfect length after quantization.
+  a.label('frame').ldA(ANGLE).emit(0x87,0x87,0x5f,0x16,0).addr(0x21,'trig').emit(0x19,0x7e).stA(SIN).emit(0x23,0x7e).stA(COS).emit(0x23,0x7e).stA(TRIG_SQUARED).emit(0x23,0x7e).stA(TRIG_SQUARED+1);
+  // Actual per-vertex fixed-point rotation and projection on CPU 1.
   function mul(addr,k){if(k===0){a.emit(0xaf);return;}a.ldA(addr);if(Math.abs(k)>1){a.emit(0x47);for(let i=1;i<Math.abs(k);i++)a.emit(0x80);}if(k<0)a.emit(0xed,0x44);}
   function sum(addr1,k1,addr2,k2){mul(addr1,k1);a.emit(0x4f);mul(addr2,k2);a.emit(0x81);}
   for(let i=0;i<fighterVertices.length;i++){
@@ -185,15 +203,45 @@ export function makeFighterROM(){
     sum(COS,x,SIN,z);a.emit(0xcb,0x2f,0xc6,128).stA(VERTICES+2*i);
     sum(SIN,-x,COS,z);a.emit(0xcb,0x2f,0xcb,0x2f,0xc6,96+8*y).stA(VERTICES+2*i+1);
   }
-  a.emit(0x3e,CMD.CLEAR).call('send').addr(0x21,'edges').emit(0x06,fighterEdges.length);
-  a.label('edge').emit(0x3e,CMD.LINE).call('send');
-  for(let endpoint=0;endpoint<2;endpoint++)a.emit(0x7e,0x23,0x87,0x5f,0x16,0,0xe5).addr(0x21,VERTICES).emit(0x19,0x7e).call('send').emit(0x23,0x7e).call('send').emit(0xe1);
-  a.rel(0x10,'edge');
+  // Signed 16-bit constant multiplication, emitted as shifts and adds.
+  // HL = HL*k. For negative k, compute -(positive product) exactly.
+  function mulHL(k){
+    if(!k){a.addr(0x21,0);return;}
+    const bits=Math.abs(k).toString(2);
+    a.emit(0x54,0x5d); // LD D,H / LD E,L
+    for(const bit of bits.slice(1)){a.emit(0x29);if(bit==='1')a.emit(0x19);}
+    if(k<0)a.emit(0xeb).addr(0x21,0).emit(0xb7,0xed,0x52); // OR A; SBC HL,DE
+  }
+  function mulByte(addr,k){a.ldA(addr).emit(0x6f,0x87,0x9f,0x67);mulHL(k);} // signed A -> HL
+  // Orthographic projection x'= (x*c+z*s)/2, y'=8*y+(-x*s+z*c)/4.
+  // Its exact unrounded viewing vector is (-32*s, -(s*s+c*c), 32*c).
+  // For each outward normal n compute the signed dot product n·view. All
+  // coefficients stay static; Z80 evaluates visibility anew for every frame.
+  // Positive=front, zero=tangent, negative=back. Dot products fit signed 16-bit.
+  for(let f=0;f<fighterFaces.length;f++){
+    const [nx,ny,nz]=fighterFaces[f].normal;
+    mulByte(SIN,-nx);a.emit(0xe5);mulByte(COS,nz);a.emit(0xd1,0x19);
+    a.emit(0x29,0x29,0x29,0x29,0x29,0xe5);a.addr(0x2a,TRIG_SQUARED);mulHL(-ny);a.emit(0xd1,0x19);
+    a.emit(0xcb,0x7c).rel(0x20,'back'+f).emit(0x7c,0xb5).rel(0x28,'back'+f).emit(0x3e,1).rel(0x18,'face'+f).label('back'+f).emit(0xaf).label('face'+f).stA(FACES+f);
+  }
+  a.emit(0xaf).stA(EDGES).emit(0x3e,CMD.CLEAR).call('send');
+  // For a closed convex body a true edge is visible iff at least one of its
+  // adjacent faces is front-facing. The other mode intentionally draws all.
+  for(let i=0;i<fighterEdgeFaces.length;i++){
+    const {vertices:[v0,v1],faces:[f0,f1]}=fighterEdgeFaces[i];
+    a.ldA(MODE).emit(0xb7).rel(0x20,'draw'+i);
+    a.ldA(FACES+f0).emit(0x47).ldA(FACES+f1).emit(0xb0).rel(0x28,'skip'+i);
+    a.label('draw'+i).emit(0x3e,CMD.LINE).call('send');
+    for(const v of [v0,v1])for(const offset of [0,1])a.ldA(VERTICES+2*v+offset).call('send');
+    a.ldA(EDGES).emit(0x3c).stA(EDGES).label('skip'+i);
+  }
   a.emit(0x3e,CMD.SYNC).call('send').ldA(TOKEN).emit(0xee,1).stA(TOKEN).emit(0x47).call('send').label('wait').emit(0xdb,0x12,0xb8).rel(0x20,'wait');
-  a.emit(0xdb,0x21,0xe6,1).rel(0x28,'advance').emit(0xdb,0x20,0xe6,0xdf,0xfe,81).rel(0x28,'quit');
-  a.label('advance').ldA(ANGLE).emit(0x3c,0xe6,31).stA(ANGLE).jp('frame');
+  // Toggle V in guest RAM at a frame boundary, Q stops both CPUs cleanly.
+  a.emit(0xdb,0x21,0xe6,1).rel(0x28,'advance').emit(0xdb,0x20,0xe6,0xdf,0xfe,81).rel(0x28,'quit').emit(0xfe,86).rel(0x20,'advance');
+  a.ldA(MODE).emit(0xee,1).stA(MODE);
+  a.label('advance').ldA(ANGLE).emit(0x3c,0xe6,FIGHTER_ANGLES-1).stA(ANGLE).jp('frame');
   a.label('quit').emit(0x3e,CMD.END).call('send').label('done').emit(0xdb,0x12,0xfe,ACK.DONE).rel(0x20,'done').emit(0x76);
   a.label('send').emit(0xf5).label('space').emit(0xdb,0x11,0xe6,2).rel(0x28,'space').emit(0xf1,0xd3,0x10,0xc9);
-  a.label('msg').emit(...msg).label('trig');for(let i=0;i<32;i++)a.emit(fighterTrig[i]&255,fighterTrig[(i+8)%32]&255);
-  a.label('edges').emit(...fighterEdges.flat());return a.finish();
+  a.label('msg').emit(...msg).label('trig');for(let i=0;i<FIGHTER_ANGLES;i++){const s=fighterTrig[i],c=fighterTrig[(i+FIGHTER_ANGLES/4)%FIGHTER_ANGLES];a.emit(s&255,c&255).word(s*s+c*c);}
+  return a.finish();
 }
