@@ -1,0 +1,6 @@
+// Physical numbering: Zilog Z80 CPU User Manual UM008011-0816, Figure 3.
+// Only modeled digital signals have values. Clock, power and unsupported
+// control signals are explicitly not measured; no fabricated waveforms.
+export const PIN_NAMES=Object.freeze(['A11','A12','A13','A14','A15','CLK','D4','D3','D5','D6','VCC','D2','D7','D0','D1','/INT','/NMI','/HALT','/MREQ','/IORQ','/RD','/WR','/BUSACK','/WAIT','/BUSRQ','/RESET','/M1','/RFSH','GND','A0','A1','A2','A3','A4','A5','A6','A7','A8','A9','A10']);
+export function pinStates(s){return PIN_NAMES.map((name,i)=>{let value='—',dir='input',modeled=false;if(/^A\d+$/.test(name)){dir='output';value=s.bus.address==null?'Z':String(s.bus.address>>Number(name.slice(1))&1);modeled=true;}else if(/^D\d+$/.test(name)){dir=s.bus.driver==='CPU'?'output':s.bus.driver?'input':'idle';value=s.bus.data==null?'Z':String(s.bus.data>>Number(name.slice(1))&1);modeled=true;}else if(name.slice(1) in s.bus.signals){dir='output';value=String(s.bus.signals[name.slice(1)]);modeled=true;}else if(name==='/HALT'){dir='output';value=s.halted?'0':'1';modeled=true;}else if(name==='VCC'){value='5V*';dir='power';}else if(name==='GND'){value='0V*';dir='power';}else if(name==='/BUSACK'){dir='output';}return{pin:i+1,name,value,dir,modeled};});}
+export const PIN_SOURCE='https://www.zilog.com/docs/z80/um0080.pdf#page=19';

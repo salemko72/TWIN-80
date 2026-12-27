@@ -1,4 +1,4 @@
-# TWIN-80 reference virtual board 0.2
+# TWIN-80 reference virtual board 0.3
 
 This revision is a functional digital design proposal, not a tested electrical schematic. Both CPUs execute actual guest code. No graphics drawing is implemented in the host; host scan-out converts bytes to pixels.
 
@@ -37,6 +37,7 @@ FIFO capacity 16 bytes. Poll status before reads/writes; full writes rejected/co
 | 01 | none | CLEAR: 6144 real CPU writes |
 | 02 | x,y | PIXEL: set one bit (out-of-range y ignored) |
 | 03 | x0,y0,x1,y1 | LINE: integer major-axis/error accumulator in machine code; reject y >= 192 |
+| 05 | token | SYNC: copy token to ACK latch after previous commands have completed; keep running |
 | FF | none | END: ACK A5h, HALT graphics CPU |
 
 Unknown opcode writes E1h to ACK and halts graphics CPU. Invalid LINE bounds writes E2h and returns to dispatcher. END overwrites ACK, so do not treat A5h alone as proof every prior command was valid; this is a provisional single-byte status latch, not a robust per-command reporting protocol. Main firmware polls for DONE then prints completion and HALTs. Main ROM contains the static list of original geometry coordinates; GPU calculates actual pixels. No host-side line routine.
@@ -47,4 +48,10 @@ Virtual grid 20 MHz, period 5 grid units for main (4 MHz), 2 for graphics (10 MH
 
 ## Observed initial diagnostic
 
-Default command stream: 104 bytes, all transferred, FIFO peak 16, no overflow/underflow; 7,702 VRAM writes, 1,535 changed bytes. Both CPUs halted without a fault at 2,006,600 grid units (100.33 ms of modeled time). This is an emulator measurement of this workload only, not a real hardware or speedup claim.
+Default command stream: 104 bytes, all transferred, FIFO peak 16, no overflow/underflow; 7,702 VRAM writes. Both CPUs halted without a fault at 100.3375 ms modeled time with the 0.3 firmware and 4/10 MHz clocks. See [BENCHMARK.md](BENCHMARK.md) for equivalent single/dual runs. This is not a real hardware measurement.
+
+Pilot Lab sends CLEAR and four LINE commands per frame; SYNC uses alternating tokens 5Ah/5Bh to wait for the current frame. The interactive main CPU reads guest ASCII input through ports 20/21, changes x/y/direction in its actual RAM, then computes line endpoints. Q sends END and waits for ACK A5h. The keyboard decoder is byte-based, not a physical keyboard matrix. A custom dual ROM that never sends END may leave the graphics CPU polling indefinitely; pause/reset or write a proper END command.
+
+## DIP pinout and digital fidelity
+
+The interactive 40-pin DIP view uses the Zilog Z80 CPU User Manual (UM008011-0816, Figure 3: https://www.zilog.com/docs/z80/um0080.pdf#page=19). A0–A15, D0–D7, M1, MREQ, IORQ, RD, WR, RFSH, and the functional HALT status are driven by the actual snapshot. Z means absence of an active logical driver in this model, not a validated electrical high-impedance claim for every physical pin. CLK, RESET, INT, NMI, WAIT, BUSRQ and BUSACK are not modeled as physical waveforms; their values are unmeasured. VCC and GND labels show nominal rails only.

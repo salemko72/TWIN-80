@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 const root = new URL('./', import.meta.url);
-const allowed = new Set(['index.html', 'src/app.mjs', 'src/core.mjs', 'src/demo.mjs', 'src/dual.mjs', 'src/firmware.mjs', 'src/worker.mjs', 'src/style.css']);
+const allowed = new Set(['index.html', 'src/app.mjs', 'src/core.mjs', 'src/demo.mjs', 'src/dual.mjs', 'src/firmware.mjs', 'src/pins.mjs', 'src/assembler.mjs', 'src/worker.mjs', 'src/style.css']);
 const mime = { html: 'text/html; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';

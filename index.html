@@ -6,19 +6,28 @@
   <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
-  <header><div class="brand"><span class="mark">80</span><div><h1>TWIN-80</h1><p>Virtualni 8-bitni laboratorij</p></div></div><div class="header-right"><span class="tag">PHASE I-B · 0.2</span><span id="status" class="status">INICIJALIZACIJA</span></div></header>
+  <header><div class="brand"><span class="mark">80</span><div><h1>TWIN-80</h1><p>Virtualni 8-bitni laboratorij</p></div></div><div class="header-right"><span class="tag">PHASE I-C · 0.3</span><span id="status" class="status">INICIJALIZACIJA</span></div></header>
   <main>
     <section class="panel monitor-panel">
       <div class="heading"><h2>Monitor</h2><select id="profile" aria-label="Konfiguracija"><option value="dual">2 × Z80 · grafika</option><option value="single">1 × Z80 · dijagnostika</option></select></div>
+      <div id="program-row" class="clock-row"><label for="program">Guest program</label><select id="program"><option value="wireframe">Wireframe test</option><option value="pilot">Pilot Lab · interaktivno</option></select></div>
       <div class="monitor-tabs"><button id="show-graphics" aria-pressed="true">Grafika</button><button id="show-text" aria-pressed="false">Terminal</button><span id="screen-size" class="mono muted">256 × 192 · 1 bpp</span></div>
       <div class="monitor"><div id="video-screen" class="video-screen"><canvas id="bitmap" width="256" height="192" aria-label="Bitmap iz video memorije"></canvas></div><div class="crt" id="text-screen" hidden><pre id="terminal" aria-label="Izlaz terminala"></pre><span class="cursor" id="cursor">▉</span></div><div class="bezel"><span><i class="led"></i> TWIN-80 DISPLAY</span><span id="monitor-mode">VRAM SCAN-OUT</span></div></div>
       <p id="display-note" class="subtext">Monitor prikazuje samo sadržaj VRAM-a. Svaki oslikani piksel rezultat je instrukcija CPU 2.</p>
+      <div id="pilot-controls" hidden class="pilot-controls"><span>Kontrole letjelice (W A S D / R / Q)</span><div><button data-key="w" aria-label="Gore">↑</button><button data-key="a" aria-label="Lijevo">←</button><button data-key="s" aria-label="Dolje">↓</button><button data-key="d" aria-label="Desno">→</button><button data-key="r">Rotiraj</button><button data-key="q">Izlaz</button></div></div>
       <div class="controls"><button class="primary" id="run">▶ Pokreni</button><button id="pause">Ⅱ Pauza</button><button id="reset">↺ Reset</button></div>
       <div class="speed"><div><label for="speed">Brzina simulacije</label><output id="speed-value">1.000.000 koraka/s</output></div><input id="speed" type="range" min="0" max="7" step="1" value="6"><div class="range-labels"><span>1 korak/s</span><span>Maksimum</span></div><p id="measured" class="muted">Izvršeno: 0 T/s</p></div>
       <h3>Ručno izvršavanje odabranog CPU-a</h3><div class="step-buttons"><button data-step="tick">+1 takt</button><button data-step="cycle">+1 ciklus</button><button data-step="instruction">+1 instrukcija</button><button data-step="global" id="global-step">+1 događaj</button></div>
       <div class="stats"><div><span>T-STANJA</span><strong id="ticks">0</strong></div><div><span>INSTRUKCIJE</span><strong id="instructions">0</strong></div><div><span>OPCODE</span><strong id="opcode">—</strong></div></div>
       <div class="instruction"><span class="muted mono">TRENUTNA INSTRUKCIJA</span><strong id="instruction">RESET</strong><span id="instruction-address" class="mono muted">0000h</span></div>
+      <details><summary>Debugger · breakpoint</summary><p class="subtext">Pauziraj prije sljedeće instrukcije na izabranoj adresi odabranog CPU-a. Provjera se vrši poslije dovršene instrukcije.</p><div class="breakpoint-row"><label for="breakpoint">PC (hex)</label><input id="breakpoint" placeholder="0000" maxlength="4"><button id="set-breakpoint">Postavi</button><button id="clear-breakpoint">Ukloni</button></div><p id="breakpoint-status" class="subtext">Nema postavljenog breakpointa.</p></details>
       <details><summary>Program i virtuelna tastatura</summary><p class="subtext">Učitaj originalni Z80 binarni ROM (maksimalno 16 KiB). Zadržava se firmware CPU 2; učitavanje resetuje mašinu.</p><label class="file-label">ROM (.bin)<input id="rom-file" type="file" accept=".bin,.rom,application/octet-stream"></label><button id="factory-rom">Vrati demonstraciju</button><p id="rom-status" class="subtext">Ugrađena demonstracija</p><label for="keyboard-input">ASCII tastatura (I/O 20/21)</label><input id="keyboard-input" placeholder="Upiši znak…" maxlength="1" autocomplete="off"><p id="keyboard-status" class="subtext">Tastaturu čita guest program; ugrađena grafička demonstracija je ne koristi.</p></details>
+      <details><summary>Mini assembler · napiši svoj Z80 program</summary><p class="subtext">Osnovne instrukcije, brojevi u decimalnom ili hex formatu, labele i DB. Prevođenje je lokalno i resetuje na odabranu konfiguraciju.</p><label for="assembly">Izvorni kod</label><textarea id="assembly" spellcheck="false" rows="8">ORG 0
+LD A, 65
+OUT (0), A
+LD A, 42
+LD (4000h), A
+HALT</textarea><div class="controls"><button id="assemble-single">Prevedi · CPU 1</button><button id="assemble-dual">Prevedi · dual</button></div><p id="assembly-status" class="subtext">Program upisuje broj 42 u RAM i šalje A na terminal.</p></details>
     </section>
     <section class="panel board-panel">
       <div class="heading"><h2>Virtualna matična ploča</h2><span class="tag">20 MHz referentni grid</span></div>
@@ -33,10 +42,12 @@
       <div class="heading detail-heading"><h2>Registri procesora</h2><span class="muted mono">HEX</span></div><div class="registers" id="registers"></div>
       <div class="heading detail-heading"><h2>RAM · 4000h–401Fh</h2><span id="ram-size" class="muted mono">32 / 4096 B</span></div><div class="memory" id="memory"></div>
       <div id="video-details"><div class="heading detail-heading"><h2>VRAM · 8000h–801Fh</h2><span id="video-writes" class="muted mono">0 upisa</span></div><div class="memory" id="video-memory"></div><p id="bridge-detail" class="subtext">FIFO čeka prve komande.</p></div>
-      <details><summary>Digitalni signali i trag izvršavanja</summary><p class="subtext">0 = aktivno. Prikaz su logički snimci T-stanja, ne električni talasni oblici.</p><div id="signals" class="signals"></div><div class="trace" id="trace"></div></details>
+      <details><summary>Pregled memorije · svi adresni blokovi</summary><div class="inspect-controls"><select id="inspect-kind" aria-label="Memorija"><option>RAM</option><option>ROM</option><option>VRAM</option></select><button id="inspect-prev" aria-label="Prethodnih 32 bajta">←</button><span class="mono" id="inspect-address">4000h</span><button id="inspect-next" aria-label="Sljedeća 32 bajta">→</button><input id="inspect-jump" aria-label="Adresa memorije" placeholder="Hex adresa" maxlength="4"><button id="inspect-go">Idi</button></div><div class="memory" id="inspect-memory"></div><p id="inspect-note" class="subtext">Odabrana memorija i stvarne vrijednosti.</p></details>
+      <details id="pin-details"><summary>Z80 · 40 DIP pinova</summary><p class="subtext">Prikazane vrijednosti odgovaraju digitalnom snimku odabranog CPU-a. Z = nema aktivnog logičkog izlaza; — = nije modelirano; * = nominalno napajanje, nije mjerenje.</p><div id="pinout" class="pinout"><div id="pins-left"></div><div class="dip-body"><span>◡</span><strong>Z80</strong><small>40 PIN DIP</small></div><div id="pins-right"></div></div><p class="subtext">Izvor rasporeda: <a href="https://www.zilog.com/docs/z80/um0080.pdf#page=19" target="_blank" rel="noopener">Zilog Z80 CPU User Manual, slika 3.</a></p></details>
+      <details id="trace-details"><summary>Digitalni signali i trag izvršavanja</summary><p class="subtext">0 = aktivno. Prikaz su logički snimci T-stanja, ne električni talasni oblici. Analizator prikazuje posljednjih deset T-stanja odabranog procesora.</p><div id="signals" class="signals"></div><div class="logic-analyzer" id="logic-analyzer"></div><div class="trace" id="trace"></div></details>
     </section>
   </main>
-  <footer>TWIN-80 · MIT · Phase I-B — dva funkcionalna Z80 modela; logički T-state snimci, ne električna simulacija.</footer>
+  <footer>TWIN-80 · MIT · Phase I-C — dva funkcionalna Z80 modela; logički T-state snimci, ne električna simulacija. <a href="https://github.com/salemko72/TWIN-80" target="_blank" rel="noopener">Izvorni kod i benchmark</a></footer>
   <script type="module" src="./src/app.mjs"></script>
 </body>
 </html>

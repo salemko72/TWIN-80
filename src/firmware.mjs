@@ -14,7 +14,7 @@ export class Assembler {
   stA(addr){return this.addr(0x32,addr);}
   finish(){const bytes=Uint8Array.from(this.code);for(const f of this.fixups){const a=this.labels.get(f.target);if(a==null)throw new Error(`Unknown label ${f.target}`);if(f.relative){const d=a-f.at-1;if(d<-128||d>127)throw new RangeError(`Relative branch out of range: ${f.target}`);bytes[f.at]=d&255;}else{bytes[f.at]=a&255;bytes[f.at+1]=a>>8;}}return bytes;}
 }
-export const CMD={CLEAR:1,PIXEL:2,LINE:3,END:255};
+export const CMD={CLEAR:1,PIXEL:2,LINE:3,SYNC:5,END:255};
 export const ACK={DONE:0xa5,UNKNOWN:0xe1,BOUNDS:0xe2};
 // Original geometric wireframe data; coordinates are protocol parameters,
 // not a host-side raster. The GPU firmware computes every raster pixel.
@@ -42,12 +42,13 @@ export function makeMainROM(commands=sceneCommands){
   a.label('banner').emit(...message).label('done').emit(...done).label('commands').emit(...commands);return a.finish();
 }
 
-export function makeGraphicsROM(){
+export function makeGraphicsROM({directCommands=null}={}){
   const a=new Assembler();const X0=0x4000,Y0=0x4001,X1=0x4002,Y1=0x4003,DX=0x4004,DY=0x4005,SX=0x4006,SY=0x4007,ERR=0x4008,COUNT=0x4009;
+  if(directCommands)a.addr(0x21,'direct_commands').addr(0x22,0x4010);
   // Main dispatcher: receive one opcode, then the command's argument bytes.
-  a.label('dispatch').call('recv').emit(0xfe,CMD.CLEAR).jp('clear',0xca).emit(0xfe,CMD.PIXEL).jp('point',0xca).emit(0xfe,CMD.LINE).jp('line',0xca).emit(0xfe,CMD.END).jp('end',0xca);
+  a.label('dispatch').call('recv').emit(0xfe,CMD.CLEAR).jp('clear',0xca).emit(0xfe,CMD.PIXEL).jp('point',0xca).emit(0xfe,CMD.LINE).jp('line',0xca).emit(0xfe,CMD.SYNC).jp('sync',0xca).emit(0xfe,CMD.END).jp('end',0xca);
   a.emit(0x3e,ACK.UNKNOWN,0xd3,0x12,0x76);
-  a.label('recv').emit(0xdb,0x11,0xe6,1).rel(0x28,'recv').emit(0xdb,0x10,0xc9);
+  a.label('recv');if(directCommands)a.addr(0x2a,0x4010).emit(0x7e,0x23).addr(0x22,0x4010).emit(0xc9);else a.emit(0xdb,0x11,0xe6,1).rel(0x28,'recv').emit(0xdb,0x10,0xc9);
   // CLEAR writes all 6144 visible bytes (not merely a host canvas reset).
   a.label('clear').addr(0x21,0x8000).addr(0x01,6144).label('clearloop').emit(0x36,0,0x23,0x0b,0x78,0xb1).rel(0x20,'clearloop').jp('dispatch');
   a.label('point').call('recv').stA(X0).call('recv').stA(Y0).call('pixel').jp('dispatch');
@@ -74,6 +75,41 @@ export function makeGraphicsROM(){
   a.ldA(X0).emit(0x0f,0x0f,0x0f,0xe6,31,0x5f,0x16,0,0x19).addr(0x11,0x8000).emit(0x19);
   a.ldA(X0).emit(0xe6,7,0x47,0x3e,0x80).rel(0x28,'maskdone').label('maskloop').emit(0x0f).rel(0x10,'maskloop').label('maskdone').emit(0xb6,0x77,0xc9);
   a.label('bounds').emit(0x3e,ACK.BOUNDS,0xd3,0x12).jp('dispatch');
+  a.label('sync').call('recv').emit(0xd3,0x12).jp('dispatch');
   a.label('end').emit(0x3e,ACK.DONE,0xd3,0x12,0x76);
+  if(directCommands)a.label('direct_commands').emit(...directCommands);
+  return a.finish();
+}
+
+// Pilot Lab: original interactive wireframe demonstration. CPU 1 computes
+// absolute line endpoints from its stored position and orientation, polls
+// the actual keyboard and sends drawing commands; CPU 2 rasterizes them.
+export function makePilotROM(){
+  const a=new Assembler(),X=0x4000,Y=0x4001,DIR=0x4002,TOKEN=0x4003;
+  const msg=[...new TextEncoder().encode('TWIN-80 / PILOT LAB\nW A S D: MOVE\nR: ROTATE   Q: QUIT\n')];
+  a.addr(0x21,'msg').emit(0x06,msg.length).label('print').emit(0x7e,0xd3,0,0x23).rel(0x10,'print');
+  a.emit(0x3e,128).stA(X).emit(0x3e,96).stA(Y).emit(0xaf).stA(DIR).emit(0x3e,0x5a).stA(TOKEN);
+  a.label('frame').call('draw');
+  a.label('keyloop').emit(0xdb,0x21,0xe6,1).rel(0x28,'keyloop').emit(0xdb,0x20,0xe6,0xdf);
+  for(const [code,label] of [['W','up'],['D','right'],['S','down'],['A','left'],['R','rotate'],['Q','quit']])a.emit(0xfe,code.charCodeAt(0)).jp(label,0xca);
+  a.jp('keyloop');
+  // Clamp coordinates to the screen by refusing a step that crosses the margin.
+  const movement=(label,addr,limit,positive,orientation)=>{a.label(label).ldA(addr).emit(0xfe,limit).jp('keyloop',positive?0xd2:0xda).emit(positive?0xc6:0xd6,8).stA(addr).emit(0x3e,orientation).stA(DIR).jp('frame');};
+  movement('up',Y,28,false,0);movement('right',X,228,true,1);movement('down',Y,164,true,2);movement('left',X,28,false,3);
+  a.label('rotate').ldA(DIR).emit(0x3c,0xe6,3).stA(DIR).jp('frame');
+  a.label('quit').emit(0x3e,CMD.END).call('send').label('waitdone').emit(0xdb,0x12,0xfe,ACK.DONE).rel(0x20,'waitdone').emit(0x76);
+  a.label('draw').emit(0x3e,CMD.CLEAR).call('send');
+  // Orientation selects four signed vertex-offset line records. Guest ADD
+  // instructions position the records using the current x/y coordinates.
+  a.ldA(DIR).emit(0x07,0x07,0x07,0x07,0x5f,0x16,0).addr(0x21,'shape').emit(0x19,0x06,4);
+  a.label('edge').emit(0x3e,CMD.LINE).call('send');
+  for(const addr of [X,Y,X,Y])a.ldA(addr).emit(0x4f,0x7e,0x81).call('send').emit(0x23);
+  a.rel(0x10,'edge');
+  // Sync token alternates; ACK equality means this frame's writes finished.
+  a.emit(0x3e,CMD.SYNC).call('send').ldA(TOKEN).emit(0xee,1).stA(TOKEN).emit(0x47).call('send').label('waitframe').emit(0xdb,0x12,0xb8).rel(0x20,'waitframe').emit(0xc9);
+  a.label('send').emit(0xf5).label('waitspace').emit(0xdb,0x11,0xe6,2).rel(0x28,'waitspace').emit(0xf1,0xd3,0x10,0xc9);
+  a.label('msg').emit(...msg);
+  const shape=[[0,-14,-13,12],[-13,12,0,6],[0,6,13,12],[13,12,0,-14]];
+  a.label('shape');for(let orientation=0;orientation<4;orientation++)for(const edge of shape){const rot=(x,y)=>orientation===0?[x,y]:orientation===1?[-y,x]:orientation===2?[-x,-y]:[y,-x];a.emit(...[...rot(edge[0],edge[1]),...rot(edge[2],edge[3])].map(n=>n&255));}
   return a.finish();
 }

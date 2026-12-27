@@ -1,5 +1,7 @@
 import { hex } from './core.mjs';
 import { scanBitmap,VIDEO_WIDTH,VIDEO_HEIGHT } from './dual.mjs';
+import { pinStates } from './pins.mjs';
+import { assemble } from './assembler.mjs';
 const $=id=>document.getElementById(id), nf=n=>Math.round(n).toLocaleString('bs-BA');
 const worker=new Worker(new URL('./worker.mjs',import.meta.url),{type:'module'});
 const send=(type,args={})=>worker.postMessage({type,...args});
@@ -7,30 +9,41 @@ const speeds=[1,10,100,1000,10000,100000,1000000,12000000];
 const speedLabel=rate=>rate===12000000?'Maksimum (cilj)':`${nf(rate)} koraka/s`;
 const binary=(n,bits)=>n==null?Array(bits/4).fill('––––').join(' '):n.toString(2).padStart(bits,'0').match(/.{4}/g).join(' ');
 const element=(tag,content,klass)=>{const node=document.createElement(tag);node.textContent=content;if(klass)node.className=klass;return node;};
-let screen='graphics',lastMode=null,lastChanges=-1,lastVideo=null,loadedName='';
+let screen='graphics',lastMode=null,lastChanges=-1,lastVideo=null,loadedName='',currentInspection=null,pilot=false;
 const ctx=$('bitmap').getContext('2d',{alpha:false});
 function updateScreen(view){screen=view;$('video-screen').hidden=view!=='graphics';$('text-screen').hidden=view!=='text';$('show-graphics').setAttribute('aria-pressed',String(view==='graphics'));$('show-text').setAttribute('aria-pressed',String(view==='text'));$('screen-size').textContent=view==='graphics'?'256 × 192 · 1 bpp':'I/O PORT 00';$('monitor-mode').textContent=view==='graphics'?'VRAM SCAN-OUT':'TERMINAL';$('display-note').textContent=view==='graphics'?'Monitor prikazuje sadržaj VRAM-a. Svaki oslikani piksel je rezultat instrukcija CPU 2.':'Tekst sa I/O porta 00 koji šalje stvarni Z80 guest program.';}
 $('show-graphics').onclick=()=>updateScreen('graphics');$('show-text').onclick=()=>updateScreen('text');
 $('run').onclick=()=>send('start');$('pause').onclick=()=>send('pause');$('reset').onclick=()=>send('reset');
 $('profile').onchange=()=>{loadedName='';send('mode',{value:$('profile').value});};$('select-main').onclick=()=>send('select',{value:'main'});$('select-gpu').onclick=()=>send('select',{value:'gpu'});$('gpu-clock').onchange=()=>send('clock',{value:Number($('gpu-clock').value)});
+$('program').onchange=()=>{loadedName='';send('program',{value:$('program').value});};
+document.querySelectorAll('[data-key]').forEach(button=>button.onclick=()=>send('key',{value:button.dataset.key.charCodeAt(0)}));
+window.addEventListener('keydown',event=>{if(!pilot||event.ctrlKey||event.metaKey||event.altKey||/INPUT|SELECT|TEXTAREA/.test(event.target.tagName))return;const key=event.key.toLowerCase();if(['w','a','s','d','r','q'].includes(key)){event.preventDefault();send('key',{value:key.charCodeAt(0)});}});
+$('set-breakpoint').onclick=()=>{const value=$('breakpoint').value.trim();if(!/^[0-9a-f]{1,4}$/i.test(value)){$('breakpoint-status').textContent='Unesi PC adresu kao 1–4 hex cifre.';return;}send('breakpoint',{value:parseInt(value,16)});};
+$('clear-breakpoint').onclick=()=>{$('breakpoint').value='';send('breakpoint',{value:null});};
+$('inspect-kind').onchange=()=>send('inspect',{kind:$('inspect-kind').value,offset:0});
+$('inspect-prev').onclick=()=>{if(currentInspection)send('inspect',{kind:currentInspection.kind,offset:currentInspection.offset-32});};
+$('inspect-next').onclick=()=>{if(currentInspection)send('inspect',{kind:currentInspection.kind,offset:currentInspection.offset+32});};
+$('inspect-go').onclick=()=>{const value=$('inspect-jump').value.trim();if(!currentInspection||!/^[0-9a-f]{1,4}$/i.test(value)){$('inspect-note').textContent='Unesi 1–4 hex cifre.';return;}const offset=parseInt(value,16)-currentInspection.base;if(offset<0||offset>=currentInspection.length){$('inspect-note').textContent='Adresa nije unutar odabrane memorije.';return;}send('inspect',{kind:currentInspection.kind,offset});};
 document.querySelectorAll('[data-step]').forEach(button=>button.onclick=()=>send('step',{kind:button.dataset.step}));
 $('speed').oninput=()=>{const rate=speeds[Number($('speed').value)];$('speed-value').textContent=speedLabel(rate);send('speed',{value:rate});};
 $('rom-file').onchange=async()=>{const file=$('rom-file').files[0];if(!file)return;if(!file.size||file.size>16384){$('rom-status').textContent='Greška: ROM mora biti između 1 i 16384 bajta.';return;}loadedName=file.name;send('load',{bytes:new Uint8Array(await file.arrayBuffer())});};
 $('factory-rom').onclick=()=>{loadedName='';$('rom-file').value='';send('factory');};
+for(const mode of ['single','dual'])$('assemble-'+mode).onclick=()=>{try{const bytes=assemble($('assembly').value);loadedName='Mini assembler';send('load',{bytes,mode});$('assembly-status').textContent=`Prevedeno ${bytes.length} B: ${Array.from(bytes.slice(0,32),b=>hex(b)).join(' ')}${bytes.length>32?' …':''}. Pokreni ili izvrši korak.`;}catch(e){$('assembly-status').textContent=e.message;}};
 $('keyboard-input').oninput=()=>{const char=$('keyboard-input').value[0];if(char){const value=char.charCodeAt(0);if(value<128)send('key',{value});$('keyboard-input').value='';}};
 const regFields=Object.entries({A:2,F:2,B:2,C:2,D:2,E:2,H:2,L:2,I:2,R:2,PC:4,SP:4,IX:4,IY:4});
 const registers=new Map(regFields.map(([name,width])=>{const cell=element('div','');cell.append(element('span',name));const val=element('strong','0'.repeat(width));cell.append(val);$('registers').append(cell);return[name,val];}));
 function makeCells(id,address){return Array.from({length:32},(_,index)=>{const cell=element('div','00');cell.title=`${hex(address+index,4)}h`;$(id).append(cell);return cell;});}
-const memory=makeCells('memory',0x4000),videoMemory=makeCells('video-memory',0x8000);
+const memory=makeCells('memory',0x4000),videoMemory=makeCells('video-memory',0x8000),inspectMemory=makeCells('inspect-memory',0x4000);
+const pins=new Map();for(const p of pinStates({bus:{address:null,data:null,driver:null,signals:{}},halted:false})){const pin=element('div','',`pin ${p.pin>20?'right':'left'}`);const n=element('span',String(p.pin),'pin-number'),name=element('span',p.name,'pin-name'),value=element('strong','—','pin-value');pin.append(n,name,value);const parent=$(p.pin<=20?'pins-left':'pins-right');if(p.pin<=20)parent.append(pin);else parent.prepend(pin);pins.set(p.pin,{pin,value});}
 const chips=['CPU','ROM','RAM','TERMINAL','BRIDGE','VRAM','KEYBOARD'];
 const stateName=(s,running)=>s.fault?'GREŠKA':s.halted?'HALT':running?'RADI':'PAUZA';
 const renderMemory=(cells,bytes,address,base)=>cells.forEach((cell,i)=>{cell.textContent=hex(bytes[i]);cell.classList.toggle('nonzero',bytes[i]!==0);cell.classList.toggle('selected',address===base+i);});
 function render(s){
   const d=s.dual,dual=!!d,gpu=dual&&s.selected==='gpu',b=s.bus,event=s.event;
   if(lastMode!==s.mode){lastMode=s.mode;updateScreen(dual?'graphics':'text');lastChanges=-1;lastVideo=null;}
-  $('profile').value=s.mode;$('show-graphics').disabled=!dual;$('global-step').hidden=!dual;
+  $('profile').value=s.mode;$('show-graphics').disabled=!dual;$('global-step').hidden=!dual;$('program-row').hidden=!dual;$('program').value=s.program;pilot=dual&&s.program==='pilot'&&!s.custom;$('pilot-controls').hidden=!pilot;document.querySelectorAll('[data-key]').forEach(b=>b.disabled=s.stopped);
   $('dual-overview').hidden=!dual;$('clock-row').hidden=!dual;$('video-details').hidden=!dual;$('keyboard-input').disabled=!dual;
-  $('status').textContent=s.fault?'GREŠKA':s.stopped?'HALT':s.running?'RADI':'PAUZA';$('status').dataset.state=s.fault?'fault':s.stopped?'halt':s.running?'running':'pause';
+  $('status').textContent=s.fault?'GREŠKA':s.stopped?'HALT':s.breakHit!==null?'BREAK':s.running?'RADI':'PAUZA';$('status').dataset.state=s.fault?'fault':s.stopped||s.breakHit!==null?'halt':s.running?'running':'pause';
   $('run').disabled=s.running||s.stopped;$('pause').disabled=!s.running;
   document.querySelectorAll('[data-step]').forEach(button=>button.disabled=s.stopped||(button.dataset.step!=='global'&&s.halted));
   $('terminal').textContent=dual?d.main.text:s.text;$('cursor').hidden=s.stopped;
@@ -49,7 +62,11 @@ function render(s){
   if(target==='VRAM'&&event&&!s.halted){$('why').textContent='CPU 2 pristupa vlastitoj video memoriji; scan-out samo čita njen sadržaj i pretvara bitove u piksele.';}
   for(const[name,width]of regFields)registers.get(name).textContent=hex(s.reg[name],width);
   renderMemory(memory,s.ram,b.address,0x4000);
+  $('breakpoint-status').textContent=s.breakHit!==null?`Zaustavljeno prije PC=${hex(s.breakHit,4)}h.`:s.breakpoint===null?'Nema postavljenog breakpointa.':`Breakpoint: ${hex(s.breakpoint,4)}h · ${gpu?'CPU 2':'CPU 1'}`;
+  currentInspection=s.inspection;$('inspect-kind').value=currentInspection.kind;$('inspect-kind').options[2].disabled=!dual;$('inspect-address').textContent=hex(currentInspection.address,4)+'h';$('inspect-prev').disabled=currentInspection.offset===0;$('inspect-next').disabled=currentInspection.offset+32>=currentInspection.length;$('inspect-note').textContent=`${currentInspection.kind} · ${nf(currentInspection.length)} B · ${hex(currentInspection.address,4)}h–${hex(currentInspection.address+31,4)}h`;renderMemory(inspectMemory,currentInspection.bytes,b.address,currentInspection.address);inspectMemory.forEach((cell,i)=>cell.title=hex(currentInspection.address+i,4)+'h');
+  if($('pin-details').open)for(const p of pinStates(s)){const el=pins.get(p.pin);el.value.textContent=p.value;el.pin.classList.toggle('logic-high',p.modeled&&p.value==='1');el.pin.classList.toggle('logic-low',p.modeled&&p.value==='0');el.pin.classList.toggle('logic-z',p.value==='Z');el.pin.title=`${p.pin}: ${p.name} · ${p.dir}${p.modeled?'':' · nije modelirano'}`;}
   $('signals').replaceChildren(...Object.entries(b.signals).map(([name,value])=>element('span',`/${name} ${value}`,value===0?'active':'')));
+  if($('trace-details').open){const events=s.trace;const signalNames=['M1','MREQ','IORQ','RD','WR','RFSH'];const nodes=[element('span','T')];for(let i=0;i<10-events.length;i++)nodes.push(element('span','—'));events.forEach(e=>nodes.push(element('span',String(e.tick%1000),'analyzer-tick')));for(const name of signalNames){nodes.push(element('span','/'+name));for(let i=0;i<10-events.length;i++)nodes.push(element('span','—'));events.forEach(e=>nodes.push(element('span',String(e.state.signals[name]),e.state.signals[name]===0?'analyzer-low':'analyzer-high')));} $('logic-analyzer').replaceChildren(...nodes);}
   $('trace').replaceChildren(...(dual?d.trace.slice().reverse().map(({id,time,event:e})=>element('div',`${time} · ${id==='gpu'?'CPU2':'CPU1'} · ${e.phase} · ${e.state.target||'—'} · ${hex(e.state.address,4)} / ${hex(e.state.data)}`)):s.trace.slice().reverse().map(e=>element('div',`${e.tick} · ${e.phase} · ${e.cycle} · ${e.state.target||'—'} · ${hex(e.state.address,4)} / ${hex(e.state.data)}`))));
   $('rom-status').textContent=s.custom?`Učitano: ${loadedName||'vlastiti ROM'}`:'Ugrađena demonstracija';
   if(dual){
@@ -60,3 +77,5 @@ function render(s){
   }
 }
 worker.onmessage=({data})=>render(data);worker.onerror=()=>{$('status').textContent='WORKER GREŠKA';$('status').dataset.state='fault';$('explain').textContent='Web Worker se nije mogao pokrenuti. Otvori stranicu preko HTTP(S), ne direktno kao datoteku.';};
+$('pin-details').ontoggle=()=>{if($('pin-details').open)send('select',{value:$('select-gpu').getAttribute('aria-pressed')==='true'?'gpu':'main'});};
+$('trace-details').ontoggle=()=>{if($('trace-details').open)send('select',{value:$('select-gpu').getAttribute('aria-pressed')==='true'?'gpu':'main'});};

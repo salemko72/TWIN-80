@@ -111,6 +111,7 @@ export class Z80 {
   imm(done) { this.cycle('read', 3, () => this.reg.PC, null, value => { this.regPCInc(); done(value); }, 'operand'); }
   word(done) { this.imm(lo => this.imm(hi => done((hi << 8) | lo))); }
   internal(length, done, label) { this.cycle('internal', length, null, null, done, label); }
+  prefix(label,decode){this.instruction=label;this.cycle('fetch',4,()=>this.reg.PC,null,decode,`${label} opcode fetch`);}
   getPair(p) { return p === 'SP' ? this.reg.SP : (this.reg[p[0]] << 8) | this.reg[p[1]]; }
   setPair(p,n) { n &= WORD; if(p==='SP')this.reg.SP=n; else { this.reg[p[0]]=n>>8;this.reg[p[1]]=n&BYTE; } }
   read8(i,done) { if(i===6)this.cycle('read',3,()=>this.HL,null,done,'read (HL)');else done(this.reg[rnames[i]]); }
@@ -123,6 +124,58 @@ export class Z80 {
     else{v=k===4?a&b:k===5?a^b:a|b;f=szp(v)|(k===4?H:0);this.reg.A=v;}this.reg.F=f;
   }
   incdec(v,dec) {const n=(v+(dec?-1:1))&BYTE;this.reg.F=(this.reg.F&C)|sz(n)|(dec?N:0)|((dec?(v&15)===0:(v&15)===15)?H:0)|((dec?v===128:v===127)?P:0);return n;}
+  add16(p,b,sub=false,withCarry=false){const a=this.getWide(p),carry=withCarry?(this.reg.F&C):0,raw=sub?a-b-carry:a+b+carry,n=raw&WORD;this.setWide(p,n);let f=((n>>8)&(Y|X))|((a^b^n)&0x1000?H:0)|(raw<0||raw>WORD?C:0);if(withCarry)f|=(n&0x8000?S:0)|(n===0?Z:0)|(sub?N:0)|((sub?(a^b)&(a^n):~(a^b)&(a^n))&0x8000?P:0);else f|=this.reg.F&(S|Z|P);this.reg.F=f;}
+  getWide(p){return p==='IX'||p==='IY'?this.reg[p]:this.getPair(p);}
+  setWide(p,v){if(p==='IX'||p==='IY')this.reg[p]=v&WORD;else this.setPair(p,v);}
+  cbValue(op,v,address=null){const group=op>>6,k=(op>>3)&7;let n=v;
+    if(group===0){const oldC=this.reg.F&C,high=v>>7,low=v&1;const carry=k===0||k===2||k===4||k===6?high:low;n=[(v<<1)|high,(v>>1)|(low<<7),(v<<1)|oldC,(v>>1)|(oldC<<7),v<<1,(v>>1)|(v&128),(v<<1)|1,v>>1][k]&BYTE;this.reg.F=szp(n)|carry;}
+    else if(group===1){const bit=v&(1<<k);this.reg.F=(this.reg.F&C)|H|(bit?0:Z|P)|(k===7&&bit?S:0)|((address==null?v:address>>8)&(Y|X));}
+    else if(group===2)n=v&~(1<<k);else n=v|(1<<k);return n;
+  }
+  decodeCB(op,index=null,address=null){const g=op>>6,k=(op>>3)&7,r=op&7,operand=index?`(${index}+d)`:rnames[r];this.instruction=g===0?`${['RLC','RRC','RL','RR','SLA','SRA','SLL','SRL'][k]} ${operand}`:`${['','BIT','RES','SET'][g]} ${k},${operand}`;const action=v=>{const n=this.cbValue(op,v,index?address:null);if(g!==1){if(index){this.cycle('write',3,()=>address,()=>n,null,'indexed write');if(r!==6)this.reg[rnames[r]]=n;}else this.write8(r,n);}};
+    if(index){this.cycle('read',3,()=>address,null,v=>this.internal(1,()=>action(v),'bit operation'),'indexed read');}
+    else this.read8(r,v=>{if(r===6)this.internal(1,()=>action(v),'bit operation');else action(v);});
+  }
+  decodeED(op){const pair=pairs[(op>>4)&3],r=(op>>3)&7;
+    if((op&0xc7)===0x40){this.instruction=`IN ${r===6?'(C)':rnames[r]+',(C)'}`;this.cycle('io-read',4,()=>this.getPair('BC'),null,v=>{if(r!==6)this.reg[rnames[r]]=v;this.reg.F=(this.reg.F&C)|szp(v)},'input (C)');return;}
+    if((op&0xc7)===0x41){this.instruction=`OUT (C),${r===6?'0':rnames[r]}`;this.cycle('io-write',4,()=>this.getPair('BC'),()=>r===6?0:this.reg[rnames[r]],null,'output (C)');return;}
+    if((op&0xcf)===0x42||(op&0xcf)===0x4a){const sub=(op&8)===0;this.instruction=`${sub?'SBC':'ADC'} HL,${pair}`;this.internal(7,()=>this.add16('HL',this.getPair(pair),sub,true),'16-bit ALU');return;}
+    if((op&0xcf)===0x43){this.instruction=`LD (nn),${pair}`;this.word(a=>{this.cycle('write',3,()=>a,()=>this.getPair(pair)&BYTE,null,'store low');this.cycle('write',3,()=>((a+1)&WORD),()=>this.getPair(pair)>>8,null,'store high')});return;}
+    if((op&0xcf)===0x4b){this.instruction=`LD ${pair},(nn)`;this.word(a=>this.cycle('read',3,()=>a,null,lo=>this.cycle('read',3,()=>((a+1)&WORD),null,hi=>this.setPair(pair,(hi<<8)|lo),'load high'),'load low'));return;}
+    if((op&0xc7)===0x44){this.instruction='NEG';const v=this.reg.A;this.reg.A=0;this.alu(2,v);return;}
+    if((op&0xc7)===0x45){this.instruction=op===0x4d?'RETI':'RETN';this.pop(v=>{this.reg.PC=v;this.reg.IFF1=this.reg.IFF2});return;}
+    if((op&0xc7)===0x46){this.instruction='IM';this.reg.IM=[0,0,1,2,0,0,1,2][r];return;}
+    if(op===0x47||op===0x4f||op===0x57||op===0x5f){const reg=(op&8)?'R':'I',toA=!!(op&16);this.instruction=toA?`LD A,${reg}`:`LD ${reg},A`;this.internal(1,()=>{if(toA){this.reg.A=this.reg[reg];this.reg.F=(this.reg.F&C)|sz(this.reg.A)|(this.reg.IFF2?P:0);}else this.reg[reg]=this.reg.A;},'special register');return;}
+    if(op===0x67||op===0x6f){this.instruction=op===0x67?'RRD':'RLD';this.cycle('read',3,()=>this.HL,null,v=>this.internal(4,()=>{const a=this.reg.A;let mem;if(op===0x67){mem=(a&15)<<4|v>>4;this.reg.A=(a&240)|(v&15);}else{mem=(v<<4|a&15)&BYTE;this.reg.A=(a&240)|(v>>4);}this.reg.F=(this.reg.F&C)|szp(this.reg.A);this.cycle('write',3,()=>this.HL,()=>mem,null,'nibble write')},'nibble rotation'),'nibble read');return;}
+    if([0xa0,0xa8,0xb0,0xb8,0xa1,0xa9,0xb1,0xb9].includes(op)){const compare=!!(op&1),dec=!!(op&8),repeat=!!(op&16),dir=dec?-1:1;this.instruction=compare?(repeat?(dec?'CPDR':'CPIR'):(dec?'CPD':'CPI')):(repeat?(dec?'LDDR':'LDIR'):(dec?'LDD':'LDI'));
+      this.cycle('read',3,()=>this.HL,null,v=>{const finish=()=>{this.HL=(this.HL+dir)&WORD;this.setPair('BC',this.getPair('BC')-1);const bc=this.getPair('BC');if(compare){const result=(this.reg.A-v)&BYTE,half=(this.reg.A^v^result)&H,adjust=(result-(half?1:0))&BYTE;this.reg.F=(this.reg.F&C)|N|(result&S)|(result===0?Z:0)|half|(bc?P:0)|(adjust&8)|((adjust&2)<<4);}else{this.setPair('DE',this.getPair('DE')+dir);const sum=(this.reg.A+v)&BYTE;this.reg.F=(this.reg.F&(S|Z|C))|(bc?P:0)|(sum&8)|((sum&2)<<4);}if(repeat&&bc&&(!compare||!(this.reg.F&Z)))this.internal(5,()=>{this.reg.PC=(this.reg.PC-2)&WORD},'repeat block instruction');};if(compare)this.internal(5,finish,'block compare');else{this.cycle('write',3,()=>this.getPair('DE'),()=>v,null,'block write');this.internal(2,finish,'block transfer');}},'block read');return;}
+    if([0xa2,0xaa,0xb2,0xba,0xa3,0xab,0xb3,0xbb].includes(op)){const out=!!(op&1),dec=!!(op&8),repeat=!!(op&16),dir=dec?-1:1;this.instruction=out?(repeat?(dec?'OTDR':'OTIR'):(dec?'OUTD':'OUTI')):(repeat?(dec?'INDR':'INIR'):(dec?'IND':'INI'));
+      const finish=v=>{this.HL=(this.HL+dir)&WORD;if(!out)this.reg.B=(this.reg.B-1)&BYTE;const sum=v+(out?this.reg.L:(this.reg.C+dir)&BYTE);this.reg.F=sz(this.reg.B)|(v&128?N:0)|(sum>255?H|C:0)|(parity((sum&7)^this.reg.B)?P:0);if(repeat&&this.reg.B)this.internal(5,()=>{this.reg.PC=(this.reg.PC-2)&WORD},'repeat block I/O');};
+      if(out){this.cycle('read',3,()=>this.HL,null,v=>this.internal(1,()=>{this.reg.B=(this.reg.B-1)&BYTE;this.cycle('io-write',4,()=>this.getPair('BC'),()=>v,()=>finish(v),'block output')},'block I/O setup'),'block read');}
+      else{this.cycle('io-read',4,()=>this.getPair('BC'),null,v=>{this.cycle('write',3,()=>this.HL,()=>v,null,'block write');this.internal(1,()=>finish(v),'block input update')},'block input');}return;}
+    this.fault=`Unsupported ED opcode 0x${hex(op)} at 0x${hex(this.instructionAddress,4)}`;this.instruction=`UNSUPPORTED ED ${hex(op)}`;
+  }
+  decodeIndex(op,p){const r=(op>>3)&7,s=op&7,indexName=i=>i===4?p+'H':i===5?p+'L':rnames[i],get=i=>i===4?this.reg[p]>>8:i===5?this.reg[p]&BYTE:this.reg[rnames[i]],set=(i,v)=>{if(i===4)this.reg[p]=(this.reg[p]&255)|(v<<8);else if(i===5)this.reg[p]=(this.reg[p]&0xff00)|v;else this.reg[rnames[i]]=v;};
+    if(op===0xdd||op===0xfd){const n=op===0xdd?'IX':'IY';this.prefix(n,v=>this.decodeIndex(v,n));return;}
+    if(op===0xcb){this.imm(d=>{const address=(this.reg[p]+(d<128?d:d-256))&WORD;this.imm(v=>this.internal(2,()=>this.decodeCB(v,p,address),'indexed bit setup'));});return;}
+    if(op===0xed){this.prefix('ED',v=>this.decodeED(v));return;}
+    if(op===0x21){this.instruction=`LD ${p},nn`;this.word(v=>this.reg[p]=v);return;}
+    if(op===0x22||op===0x2a){this.instruction=op===0x22?`LD (nn),${p}`:`LD ${p},(nn)`;this.word(a=>{if(op===0x22){this.cycle('write',3,()=>a,()=>this.reg[p]&BYTE,null,'store low');this.cycle('write',3,()=>((a+1)&WORD),()=>this.reg[p]>>8,null,'store high');}else this.cycle('read',3,()=>a,null,lo=>this.cycle('read',3,()=>((a+1)&WORD),null,hi=>{this.reg[p]=hi<<8|lo},'load high'),'load low');});return;}
+    if(op===0x23||op===0x2b){const dec=op===0x2b;this.instruction=`${dec?'DEC':'INC'} ${p}`;this.internal(2,()=>{this.reg[p]=(this.reg[p]+(dec?-1:1))&WORD},'index update');return;}
+    if((op&0xcf)===0x09){const pair=pairs[(op>>4)&3]==='HL'?p:pairs[(op>>4)&3];this.instruction=`ADD ${p},${pair}`;this.internal(7,()=>this.add16(p,this.getWide(pair)),'index add');return;}
+    if(op===0xe1||op===0xe5){this.instruction=`${op===0xe1?'POP':'PUSH'} ${p}`;if(op===0xe1)this.pop(v=>this.reg[p]=v);else this.internal(1,()=>this.push(this.reg[p]),'push setup');return;}
+    if(op===0xe9){this.instruction=`JP (${p})`;this.reg.PC=this.reg[p];return;}if(op===0xf9){this.instruction=`LD SP,${p}`;this.internal(2,()=>this.reg.SP=this.reg[p],'stack pointer update');return;}
+    if(op===0xe3){this.exchangeStack(p);return;}
+    if(op===0x36){this.instruction=`LD (${p}+d),n`;this.imm(d=>this.imm(v=>this.internal(2,()=>this.cycle('write',3,()=>((this.reg[p]+(d<128?d:d-256))&WORD),()=>v,null,'indexed store'),'indexed address')));return;}
+    if(op===0x34||op===0x35){const dec=op===0x35;this.instruction=`${dec?'DEC':'INC'} (${p}+d)`;this.imm(d=>this.internal(5,()=>{const address=(this.reg[p]+(d<128?d:d-256))&WORD;this.cycle('read',3,()=>address,null,v=>this.internal(1,()=>{const n=this.incdec(v,dec);this.cycle('write',3,()=>address,()=>n,null,'indexed write')},'indexed modify'),'indexed read')},'indexed address'));return;}
+    if(op>=0x40&&op<=0x7f&&op!==0x76&&(r===6||s===6)){const load=s===6;this.instruction=load?`LD ${rnames[r]},(${p}+d)`:`LD (${p}+d),${rnames[s]}`;this.imm(d=>this.internal(5,()=>{const address=(this.reg[p]+(d<128?d:d-256))&WORD;if(load)this.cycle('read',3,()=>address,null,v=>{this.reg[rnames[r]]=v},'indexed load');else this.cycle('write',3,()=>address,()=>this.reg[rnames[s]],null,'indexed store')},'indexed address'));return;}
+    if(op>=0x40&&op<=0x7f&&op!==0x76){this.instruction=`LD ${indexName(r)},${indexName(s)}`;set(r,get(s));return;}
+    if(op>=0x80&&op<=0xbf){const k=r;this.instruction=`${['ADD A','ADC A','SUB','SBC A','AND','XOR','OR','CP'][k]} ${s===6?`(${p}+d)`:indexName(s)}`;if(s===6)this.imm(d=>this.internal(5,()=>this.cycle('read',3,()=>((this.reg[p]+(d<128?d:d-256))&WORD),null,v=>this.alu(k,v),'indexed operand'),'indexed address'));else this.alu(k,get(s));return;}
+    if([0x24,0x25,0x2c,0x2d].includes(op)){this.instruction=`${op&1?'DEC':'INC'} ${indexName(r)}`;set(r,this.incdec(get(r),!!(op&1)));return;}
+    if(op===0x26||op===0x2e){this.instruction=`LD ${indexName(r)},n`;this.imm(v=>set(r,v));return;}
+    this.decode(op); // prefix ignored on unaffected instructions
+  }
+  exchangeStack(p){this.instruction=`EX (SP),${p}`;const value=this.getWide(p),address=this.reg.SP;this.cycle('read',3,()=>address,null,lo=>this.cycle('read',3,()=>((address+1)&WORD),null,hi=>this.internal(1,()=>{this.cycle('write',3,()=>((address+1)&WORD),()=>value>>8,null,'exchange high');this.cycle('write',3,()=>address,()=>value&BYTE,null,'exchange low');this.internal(2,()=>this.setWide(p,hi<<8|lo),'exchange pair')},'exchange setup'),'stack high'),'stack low');}
   decode(op) {
     const regLoads = { 0x06: 'B', 0x0e: 'C', 0x16: 'D', 0x1e: 'E', 0x26: 'H', 0x2e: 'L', 0x3e: 'A' };
     this.instruction = names[op] ?? `UNSUPPORTED ${hex(op)}`;
@@ -167,11 +220,15 @@ export class Z80 {
       case 0xaf: this.reg.A = 0; this.reg.F = 0x44; break; // Z and even parity set, remaining flags clear.
       case 0xc3: this.word(address => { this.reg.PC = address; }); break;
       case 0xc9: this.instruction='RET';this.pop(v=>{this.reg.PC=v});break;
+      case 0xcb: this.prefix('CB',v=>this.decodeCB(v));break;
+      case 0xdd:case 0xfd: {const p=op===0xdd?'IX':'IY';this.prefix(p,v=>this.decodeIndex(v,p));break;}
       case 0xd3: this.imm(port => this.cycle('io-write', 4, () => (this.reg.A << 8) | port, () => this.reg.A, null, 'output A')); break;
       case 0xd9: this.instruction='EXX';for(const r of ['B','C','D','E','H','L'])[this.reg[r],this.alt[r]]=[this.alt[r],this.reg[r]];break;
       case 0xdb: this.instruction='IN A,(n)';this.imm(port=>this.cycle('io-read',4,()=>this.reg.A<<8|port,null,v=>{this.reg.A=v},'input A'));break;
       case 0xe9: this.instruction='JP (HL)';this.reg.PC=this.HL;break;
+      case 0xe3: this.exchangeStack('HL');break;
       case 0xeb: this.instruction='EX DE,HL';{const de=this.getPair('DE');this.setPair('DE',this.HL);this.HL=de;}break;
+      case 0xed: this.prefix('ED',v=>this.decodeED(v));break;
       case 0xf3:case 0xfb: this.instruction=op===0xf3?'DI':'EI';this.reg.IFF1=this.reg.IFF2=op===0xfb?1:0;break;
       case 0xf9: this.instruction='LD SP,HL';this.internal(2,()=>{this.reg.SP=this.HL},'stack pointer update');break;
       default: this.fault = `Unsupported opcode 0x${hex(op)} at 0x${hex(this.instructionAddress, 4)}`;
@@ -198,7 +255,7 @@ export class Z80 {
     if (c.kind === 'fetch' && p === 4) {
       const refreshAddress = (this.reg.I << 8) | (this.reg.R & 0x7f);
       state = this.bus.drive({ address: refreshAddress, signals: { MREQ: 0, RFSH: 0 } });
-      this.decode(this.opcode);
+      if(c.done)c.done(this.opcode);else this.decode(this.opcode);
       eventKind = 'refresh'; summary = `CPU dekodira instrukciju ${this.instruction}. Na sabirnici je signal osvježavanja memorije.`;
       why = 'Z80 koristi refresh ciklus za dinamičku memoriju. Naša SRAM memorija ga ne treba, ali signal je vidljiv.';
     } else if (c.kind === 'internal') {

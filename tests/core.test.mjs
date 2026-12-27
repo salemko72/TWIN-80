@@ -37,5 +37,5 @@ test('reset reproduces program outcome and clears RAM, terminal, and trace',()=>
   const c=new Computer(makeDemoROM()); const first=run(c); c.reset(); const start=c.snapshot(); assert.equal(start.text,''); assert.equal(start.ram[0],0); assert.equal(start.ticks,0); assert.equal(start.trace.length,0); assert.deepEqual(run(c),first);
 });
 test('unsupported instruction faults explicitly instead of silently behaving as NOP',()=>{
-  const c=machine(0xed,0x00); const s=run(c); assert.match(s.fault,/Unsupported opcode 0xED/); assert.equal(s.instructions,0); assert.equal(s.ticks,4); assert.equal(c.tick(),null);
+  const c=machine(0xed,0x00); const s=run(c); assert.match(s.fault,/Unsupported ED opcode 0x00/); assert.equal(s.instructions,0); assert.equal(s.ticks,8); assert.equal(c.tick(),null);
 });

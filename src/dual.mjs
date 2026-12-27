@@ -27,12 +27,15 @@ export class VideoRAM extends RAM {
 }
 class DualDecoder extends AddressDecoder {
   constructor(side){super();this.side=side;}
-  memory(address){if(this.side==='main')return super.memory(address);if(address<0x4000)return {name:'ROM',offset:address};if(address<0x4800)return {name:'RAM',offset:address-0x4000};if(address>=0x8000&&address<0xc000)return {name:'VRAM',offset:address-0x8000};return {name:'UNMAPPED',offset:null};}
+  memory(address){if(this.side==='main')return super.memory(address);if(address<0x4000)return {name:'ROM',offset:address};if(address<(this.side==='direct'?0x5000:0x4800))return {name:'RAM',offset:address-0x4000};if(address>=0x8000&&address<0xc000)return {name:'VRAM',offset:address-0x8000};return {name:'UNMAPPED',offset:null};}
   io(address){const port=address&255;const name={0x10:'BRIDGE_DATA',0x11:'BRIDGE_STATUS',0x12:'BRIDGE_ACK',0x20:'KEY_DATA',0x21:'KEY_STATUS'}[port];if(name&&(port<0x20||this.side==='main'))return {name,offset:port};return super.io(address);}
 }
 export const VIDEO_WIDTH=256, VIDEO_HEIGHT=192, BITMAP_BYTES=6144;
 // Pure scan-out: rendering reads bytes; it never draws anything into VRAM.
 export function scanBitmap(bytes){const pixels=new Uint8ClampedArray(VIDEO_WIDTH*VIDEO_HEIGHT*4);for(let i=0;i<BITMAP_BYTES;i++){const b=bytes[i];for(let bit=0;bit<8;bit++){const p=(i*8+bit)*4,on=!!(b&(128>>bit));pixels[p]=on?156:8;pixels[p+1]=on?255:16;pixels[p+2]=on?178:12;pixels[p+3]=255;}}return pixels;}
+// Matched rasterizer baseline: only one CPU, 4 KiB RAM, directly mapped VRAM.
+// ACK port is a passive latch, no second processor or command FIFO.
+export function createDirectComputer(rom){const vram=new VideoRAM();const c=new Computer(rom,{decoder:new DualDecoder('direct'),devices:{VRAM:vram},ports:{BRIDGE_ACK:{write:()=>true}}});return {computer:c,vram};}
 
 // Integer 20 MHz reference grid. Main T-state every 5 units, graphics every 2.
 // At simultaneous events the main bus is processed first (documented tie-break).
