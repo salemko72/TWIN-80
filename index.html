@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="bs">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TWIN-80 — virtualni laboratorij</title>
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+  <header><div class="brand"><span class="mark">80</span><div><h1>TWIN-80</h1><p>Virtualni 8-bitni laboratorij</p></div></div><div class="header-right"><span class="tag">PHASE I-A · 0.1</span><span id="status" class="status">INICIJALIZACIJA</span></div></header>
+  <main>
+    <section class="panel monitor-panel">
+      <div class="heading"><h2>Monitor</h2><span class="mono muted">I/O PORT 00</span></div>
+      <div class="monitor"><div class="crt"><pre id="terminal" aria-label="Izlaz terminala"></pre><span class="cursor" id="cursor">▉</span></div><div class="bezel"><span><i class="led"></i> TWIN-80 DISPLAY</span><span>DIAGNOSTIC</span></div></div>
+      <p class="subtext">Tekst koji šalje stvarni Z80 program. Grafički procesor još nije implementiran.</p>
+      <div class="controls"><button class="primary" id="run">▶ Pokreni</button><button id="pause">Ⅱ Pauza</button><button id="reset">↺ Reset</button></div>
+      <div class="speed"><div><label for="speed">Brzina simulacije</label><output id="speed-value">100 T/s</output></div><input id="speed" type="range" min="0" max="6" step="1" value="2"><div class="range-labels"><span>1 T/s</span><span>4 MHz cilj</span></div><p id="measured" class="muted">Izvršeno: 0 T/s</p></div>
+      <h3>Ručno izvršavanje</h3><div class="step-buttons"><button data-step="tick">+1 takt</button><button data-step="cycle">+1 ciklus</button><button data-step="instruction">+1 instrukcija</button></div>
+      <div class="stats"><div><span>T-STANJA</span><strong id="ticks">0</strong></div><div><span>INSTRUKCIJE</span><strong id="instructions">0</strong></div><div><span>OPCODE</span><strong id="opcode">—</strong></div></div>
+      <div class="instruction"><span class="muted mono">TRENUTNA INSTRUKCIJA</span><strong id="instruction">RESET</strong><span id="instruction-address" class="mono muted">0000h</span></div>
+    </section>
+    <section class="panel board-panel">
+      <div class="heading"><h2>Virtualna matična ploča</h2><span class="tag">4 MHz nominalno</span></div>
+      <div class="board" aria-label="Prikaz aktivnosti komponenti">
+        <div class="board-grid"><div class="chip cpu" id="chip-CPU"><span>U1 · Z80</span><strong>CPU</strong><small>8-bit · 16-bit adresa</small></div><div class="wire vertical" id="cpu-wire"></div><div class="chip decoder" id="decoder"><span>U2 · LOGIC</span><strong>Dekoder</strong><small>MEM / I/O</small></div><div class="bus-line" id="bus-line"></div><div class="devices"><div class="chip" id="chip-ROM"><span>U3</span><strong>ROM</strong><small>16 KiB · 0000–3FFF</small></div><div class="chip" id="chip-RAM"><span>U4</span><strong>RAM</strong><small>4 KiB · 4000–4FFF</small></div><div class="chip" id="chip-TERMINAL"><span>U5</span><strong>TERMINAL</strong><small>I/O 00</small></div></div></div>
+        <div class="board-caption"><i class="led"></i> Aktivna komponenta <span id="target" class="mono">—</span></div>
+      </div>
+      <div class="explainer"><div class="eyebrow"><span class="live-dot"></span> ŠTA SE TRENUTNO DOGAĐA <span id="phase" class="mono">—</span></div><h3 id="explain">Procesor je spreman za pokretanje.</h3><p id="why">Pokreni program ili izvrši prvi takt ručno.</p></div>
+      <div class="bus-data"><div><span>ADRESNA SABIRNICA · 16 BIT</span><strong id="address">ZZZZ</strong><code id="address-bin">–––– –––– –––– ––––</code></div><div><span>PODATKOVNA SABIRNICA · 8 BIT</span><strong id="data">ZZ</strong><code id="data-bin">–––– ––––</code><small id="driver">Nema aktivnog izlaza</small></div></div>
+      <div class="heading detail-heading"><h2>Registri procesora</h2><span class="muted mono">HEX</span></div><div class="registers" id="registers"></div>
+      <div class="heading detail-heading"><h2>RAM · 4000h–401Fh</h2><span class="muted mono">32 / 4096 B</span></div><div class="memory" id="memory"></div>
+      <details><summary>Digitalni signali i trag izvršavanja</summary><p class="subtext">0 = aktivno. Prikaz su logički snimci T-stanja, ne električni talasni oblici.</p><div id="signals" class="signals"></div><div class="trace" id="trace"></div></details>
+    </section>
+  </main>
+  <footer>TWIN-80 · MIT · Phase I-A — ograničeni Z80 skup instrukcija, funkcionalni digitalni model.</footer>
+  <script type="module" src="./src/app.mjs"></script>
+</body>
+</html>
