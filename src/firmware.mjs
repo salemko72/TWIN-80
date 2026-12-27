@@ -1,0 +1,79 @@
+// Original, reproducible Z80 firmware. The assembler below only emits bytes
+// and resolves labels. All polling, memory operations, coordinate math and
+// rasterization execute on the virtual processors, not in the JavaScript host.
+export class Assembler {
+  constructor(){this.code=[];this.labels=new Map();this.fixups=[];}
+  emit(...bytes){for(const b of bytes){if(!Number.isInteger(b)||b<0||b>255)throw new RangeError(`Invalid byte ${b}`);this.code.push(b);}return this;}
+  label(name){if(this.labels.has(name))throw new Error(`Duplicate label ${name}`);this.labels.set(name,this.code.length);return this;}
+  word(n){return this.emit(n&255,n>>8&255);}
+  addr(op,target){this.emit(op);if(typeof target==='number')return this.word(target);this.fixups.push({at:this.code.length,target,relative:false});return this.emit(0,0);}
+  rel(op,target){this.emit(op);this.fixups.push({at:this.code.length,target,relative:true});return this.emit(0);}
+  jp(name,op=0xc3){return this.addr(op,name);}
+  call(name){return this.addr(0xcd,name);}
+  ldA(addr){return this.addr(0x3a,addr);}
+  stA(addr){return this.addr(0x32,addr);}
+  finish(){const bytes=Uint8Array.from(this.code);for(const f of this.fixups){const a=this.labels.get(f.target);if(a==null)throw new Error(`Unknown label ${f.target}`);if(f.relative){const d=a-f.at-1;if(d<-128||d>127)throw new RangeError(`Relative branch out of range: ${f.target}`);bytes[f.at]=d&255;}else{bytes[f.at]=a&255;bytes[f.at+1]=a>>8;}}return bytes;}
+}
+export const CMD={CLEAR:1,PIXEL:2,LINE:3,END:255};
+export const ACK={DONE:0xa5,UNKNOWN:0xe1,BOUNDS:0xe2};
+// Original geometric wireframe data; coordinates are protocol parameters,
+// not a host-side raster. The GPU firmware computes every raster pixel.
+export const sceneCommands=Object.freeze([
+  CMD.CLEAR,
+  CMD.LINE,20,20,235,20, CMD.LINE,235,20,235,171, CMD.LINE,235,171,20,171, CMD.LINE,20,171,20,20,
+  CMD.LINE,72,63,158,63, CMD.LINE,158,63,158,141, CMD.LINE,158,141,72,141, CMD.LINE,72,141,72,63,
+  CMD.LINE,103,41,189,41, CMD.LINE,189,41,189,119, CMD.LINE,189,119,103,119, CMD.LINE,103,119,103,41,
+  CMD.LINE,72,63,103,41, CMD.LINE,158,63,189,41, CMD.LINE,158,141,189,119, CMD.LINE,72,141,103,119,
+  CMD.LINE,122,91,134,91, CMD.LINE,128,85,128,97,
+  CMD.PIXEL,29,28, CMD.PIXEL,219,40, CMD.PIXEL,46,155, CMD.PIXEL,205,155,
+  CMD.END
+]);
+// Optional program emits the same command stream to a configurable midpoint
+// and then waits for real acknowledgement from the graphics CPU.
+export function makeMainROM(commands=sceneCommands){
+  if(commands.length>255||commands.at(-1)!==CMD.END)throw new RangeError('Expected <=255 bytes ending with END');
+  const a=new Assembler();const message=[...new TextEncoder().encode('TWIN-80\nCPU 1: BOOT\nGPU COMMAND STREAM\n')];
+  const done=[...new TextEncoder().encode('CPU 2: COMPLETE\n')];
+  a.addr(0x21,'banner').emit(0x06,message.length).label('print').emit(0x7e,0xd3,0,0x23).rel(0x10,'print');
+  a.addr(0x21,'commands').emit(0x06,commands.length).label('sendloop').emit(0x7e).call('send').emit(0x23).rel(0x10,'sendloop');
+  a.label('waitack').emit(0xdb,0x12,0xfe,ACK.DONE).rel(0x20,'waitack');
+  a.addr(0x21,'done').emit(0x06,done.length).label('printdone').emit(0x7e,0xd3,0,0x23).rel(0x10,'printdone').emit(0x76);
+  a.label('send').emit(0xf5).label('waitspace').emit(0xdb,0x11,0xe6,2).rel(0x28,'waitspace').emit(0xf1,0xd3,0x10,0xc9);
+  a.label('banner').emit(...message).label('done').emit(...done).label('commands').emit(...commands);return a.finish();
+}
+
+export function makeGraphicsROM(){
+  const a=new Assembler();const X0=0x4000,Y0=0x4001,X1=0x4002,Y1=0x4003,DX=0x4004,DY=0x4005,SX=0x4006,SY=0x4007,ERR=0x4008,COUNT=0x4009;
+  // Main dispatcher: receive one opcode, then the command's argument bytes.
+  a.label('dispatch').call('recv').emit(0xfe,CMD.CLEAR).jp('clear',0xca).emit(0xfe,CMD.PIXEL).jp('point',0xca).emit(0xfe,CMD.LINE).jp('line',0xca).emit(0xfe,CMD.END).jp('end',0xca);
+  a.emit(0x3e,ACK.UNKNOWN,0xd3,0x12,0x76);
+  a.label('recv').emit(0xdb,0x11,0xe6,1).rel(0x28,'recv').emit(0xdb,0x10,0xc9);
+  // CLEAR writes all 6144 visible bytes (not merely a host canvas reset).
+  a.label('clear').addr(0x21,0x8000).addr(0x01,6144).label('clearloop').emit(0x36,0,0x23,0x0b,0x78,0xb1).rel(0x20,'clearloop').jp('dispatch');
+  a.label('point').call('recv').stA(X0).call('recv').stA(Y0).call('pixel').jp('dispatch');
+  a.label('line').call('recv').stA(X0).call('recv').stA(Y0).call('recv').stA(X1).call('recv').stA(Y1);
+  // Endpoints with out-of-range y reject the command without touching VRAM.
+  a.ldA(Y0).emit(0xfe,192).jp('bounds',0xd2).ldA(Y1).emit(0xfe,192).jp('bounds',0xd2);
+  // dx = abs(x1 - x0), sx = +/-1; same for y.
+  const delta=(end,start,delta,step,name)=>{a.ldA(end).emit(0x47).ldA(start).emit(0x4f,0x78,0x91).rel(0x30,name+'pos').emit(0x2f,0x3c).stA(delta).emit(0x3e,255).stA(step).rel(0x18,name+'done').label(name+'pos').stA(delta).emit(0x3e,1).stA(step).label(name+'done');};
+  delta(X1,X0,DX,SX,'dx');delta(Y1,Y0,DY,SY,'dy');
+  a.ldA(DY).emit(0x47).ldA(DX).emit(0xb8).jp('ymajor',0xda);
+  // Integer Bresenham-style error accumulator: one major-axis increment per
+  // raster step, a minor-axis increment only after the subtract underflows.
+  const move=(coord,step)=>a.ldA(step).emit(0x47).ldA(coord).emit(0x80).stA(coord);
+  const lineLoop=(label,major,minor,c1,s1,c2,s2)=>{
+    a.label(label).ldA(major).stA(COUNT).emit(0xb7,0x1f).stA(ERR);
+    a.label(label+'loop').call('pixel').ldA(COUNT).emit(0xb7).jp('dispatch',0xca).emit(0x3d).stA(COUNT);
+    move(c1,s1);a.ldA(minor).emit(0x47).ldA(ERR).emit(0x90).rel(0x30,label+'store');
+    a.emit(0x47).ldA(major).emit(0x80).stA(ERR);move(c2,s2);a.jp(label+'loop');
+    a.label(label+'store').stA(ERR).jp(label+'loop');
+  };
+  lineLoop('xmajor',DX,DY,X0,SX,Y0,SY);lineLoop('ymajor',DY,DX,Y0,SY,X0,SX);
+  // Pixel address: 0x8000 + y*32 + x/8. Bit 7 is leftmost pixel.
+  a.label('pixel').ldA(Y0).emit(0xfe,192,0xd0,0x6f,0x26,0,0x29,0x29,0x29,0x29,0x29);
+  a.ldA(X0).emit(0x0f,0x0f,0x0f,0xe6,31,0x5f,0x16,0,0x19).addr(0x11,0x8000).emit(0x19);
+  a.ldA(X0).emit(0xe6,7,0x47,0x3e,0x80).rel(0x28,'maskdone').label('maskloop').emit(0x0f).rel(0x10,'maskloop').label('maskdone').emit(0xb6,0x77,0xc9);
+  a.label('bounds').emit(0x3e,ACK.BOUNDS,0xd3,0x12).jp('dispatch');
+  a.label('end').emit(0x3e,ACK.DONE,0xd3,0x12,0x76);
+  return a.finish();
+}
